@@ -1574,10 +1574,13 @@ jobs:
           set -e
           mkdir -p lame-src jnicfg app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
           curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" \
-            || curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz"
+            || curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz" \
+            || curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://github.com/rbrito/lame/archive/refs/heads/master.tar.gz" \
+            || { echo "::error::ECHEC TELECHARGEMENT de LAME"; exit 1; }
           tar xzf lame.tar.gz -C lame-src --strip-components=1
-          test -f lame-src/libmp3lame/lame.c
-          test -f lame-src/include/lame.h
+          ls lame-src
+          test -f lame-src/libmp3lame/lame.c || { echo "::error::ECHEC : libmp3lame/lame.c introuvable dans l'archive"; exit 1; }
+          test -f lame-src/include/lame.h || { echo "::error::ECHEC : include/lame.h introuvable"; exit 1; }
 
           cat > jnicfg/config.h <<'EOF'
           #define STDC_HEADERS 1
@@ -1598,6 +1601,7 @@ jobs:
           #define SIZEOF_INT 4
           #define SIZEOF_LONG __SIZEOF_LONG__
           #define SIZEOF_LONG_LONG 8
+          #define SIZEOF_LONG_DOUBLE __SIZEOF_LONG_DOUBLE__
           #define SIZEOF_SHORT 2
           #define SIZEOF_UNSIGNED_INT 4
           #define SIZEOF_UNSIGNED_LONG __SIZEOF_LONG__
@@ -1662,6 +1666,8 @@ jobs:
 
           NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | tail -1)}}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "NDK = $NDK"
+          test -x "$BIN/aarch64-linux-android30-clang" || { echo "::error::ECHEC : compilateur Android introuvable dans $NDK"; exit 1; }
           SRC=$(ls lame-src/libmp3lame/*.c | grep -v mpglib_interface.c)
           for cible in aarch64-linux-android30:arm64-v8a armv7a-linux-androideabi30:armeabi-v7a; do
             triple="${cible%%:*}"
@@ -1669,7 +1675,8 @@ jobs:
             "$BIN/${triple}-clang" -shared -fPIC -O2 -w -DHAVE_CONFIG_H \
               -I jnicfg -I lame-src/include -I lame-src/libmp3lame -I lame-src \
               $SRC lamejni.c -o "app/src/main/jniLibs/$abi/libaudiolame.so" \
-              -lm -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s
+              -lm -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s > "lame-$abi.log" 2>&1 \
+              || { echo "::error::ECHEC COMPILATION LAME ($abi) : $(grep -m3 -E 'error|undefined' "lame-$abi.log" | tr '\n' ' ')"; cat "lame-$abi.log"; exit 1; }
             ls -la "app/src/main/jniLibs/$abi/"
           done
 
