@@ -122,6 +122,166 @@ jobs:
           </manifest>
           EOF
 
+          cat > app/src/main/java/fr/vanessa/outilaudio/Convertisseur.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import android.media.MediaCodec;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.IOException;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
+          import java.nio.ShortBuffer;
+
+          /** Convertit un fichier audio (m4a, mp3...) en mp3 128 kbit/s, 44 100 Hz, stéréo. */
+          public class Convertisseur {
+
+              private static final int DEBIT = 128;
+
+              /** Écrit le résultat dans sortie (fichier temporaire à renommer par l'appelant). */
+              public static void convertir(File source, File sortie, Mp3.Prog cb) throws IOException {
+                  String err = LameJni.charger();
+                  if (err != null) throw new IOException(err);
+
+                  MediaExtractor ex = new MediaExtractor();
+                  MediaCodec codec = null;
+                  long lame = 0;
+                  FileOutputStream out = null;
+                  try {
+                      ex.setDataSource(source.getAbsolutePath());
+                      int piste = -1;
+                      MediaFormat fmt = null;
+                      String mime = null;
+                      for (int i = 0; i < ex.getTrackCount(); i++) {
+                          MediaFormat mf = ex.getTrackFormat(i);
+                          String m = mf.getString(MediaFormat.KEY_MIME);
+                          if (m != null && m.startsWith("audio/")) {
+                              piste = i;
+                              fmt = mf;
+                              mime = m;
+                              break;
+                          }
+                      }
+                      if (piste < 0) throw new IOException("Aucune piste audio");
+                      ex.selectTrack(piste);
+                      long duree = fmt.containsKey(MediaFormat.KEY_DURATION) ? fmt.getLong(MediaFormat.KEY_DURATION) : 0;
+                      int sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                      int nch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+
+                      codec = MediaCodec.createDecoderByType(mime);
+                      codec.configure(fmt, null, null, 0);
+                      codec.start();
+                      out = new FileOutputStream(sortie);
+
+                      boolean flottant = false;
+                      boolean finEntree = false, finSortie = false;
+                      MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                      int dernier = -1;
+                      long total = 0;
+                      while (!finSortie) {
+                          if (cb != null && cb.annule()) throw new IOException("Annulé");
+                          if (!finEntree) {
+                              int ib = codec.dequeueInputBuffer(10000);
+                              if (ib >= 0) {
+                                  ByteBuffer b = codec.getInputBuffer(ib);
+                                  int n = ex.readSampleData(b, 0);
+                                  if (n < 0) {
+                                      codec.queueInputBuffer(ib, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                      finEntree = true;
+                                  } else {
+                                      long t = ex.getSampleTime();
+                                      codec.queueInputBuffer(ib, 0, n, t, 0);
+                                      ex.advance();
+                                      if (cb != null && duree > 0) {
+                                          int pc = (int) Math.min(99, 100L * t / duree);
+                                          if (pc != dernier) {
+                                              dernier = pc;
+                                              cb.pct(pc);
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          int ob = codec.dequeueOutputBuffer(bi, 10000);
+                          if (ob >= 0) {
+                              if (bi.size > 0) {
+                                  ByteBuffer o = codec.getOutputBuffer(ob);
+                                  o.position(bi.offset);
+                                  o.limit(bi.offset + bi.size);
+                                  o.order(ByteOrder.nativeOrder());
+                                  short[] tmp;
+                                  if (flottant) {
+                                      java.nio.FloatBuffer fb = o.asFloatBuffer();
+                                      float[] f = new float[fb.remaining()];
+                                      fb.get(f);
+                                      tmp = new short[f.length];
+                                      for (int i = 0; i < f.length; i++) {
+                                          float v = f[i] * 32768f;
+                                          tmp[i] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+                                      }
+                                  } else {
+                                      ShortBuffer sb = o.asShortBuffer();
+                                      tmp = new short[sb.remaining()];
+                                      sb.get(tmp);
+                                  }
+                                  int nEch = tmp.length / Math.max(1, nch);
+                                  short[] st = new short[nEch * 2];
+                                  for (int i = 0; i < nEch; i++) {
+                                      short g = tmp[i * nch];
+                                      short d = nch > 1 ? tmp[i * nch + 1] : g;
+                                      st[2 * i] = g;
+                                      st[2 * i + 1] = d;
+                                  }
+                                  if (lame == 0) {
+                                      lame = LameJni.init(sr, DEBIT);
+                                      if (lame == 0) throw new IOException("Encodeur mp3 impossible à démarrer");
+                                  }
+                                  byte[] mp3 = new byte[(int) (1.25 * nEch + 7200)];
+                                  int r = LameJni.encoder(lame, st, nEch, mp3);
+                                  if (r < 0) throw new IOException("Erreur d'encodage (" + r + ")");
+                                  out.write(mp3, 0, r);
+                                  total += nEch;
+                              }
+                              codec.releaseOutputBuffer(ob, false);
+                              if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) finSortie = true;
+                          } else if (ob == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              MediaFormat nf = codec.getOutputFormat();
+                              if (nf.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                  flottant = nf.getInteger(MediaFormat.KEY_PCM_ENCODING) == 4; // ENCODING_PCM_FLOAT
+                              }
+                              if (lame == 0) {
+                                  if (nf.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sr = nf.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                                  if (nf.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) nch = nf.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                              }
+                          }
+                      }
+                      if (lame == 0 || total == 0) throw new IOException("Aucun son dans le fichier");
+                      byte[] fin = new byte[7200];
+                      int r = LameJni.terminer(lame, fin);
+                      if (r < 0) throw new IOException("Erreur de fin d'encodage (" + r + ")");
+                      out.write(fin, 0, r);
+                      out.flush();
+                      out.getFD().sync();
+                  } catch (IllegalStateException e) {
+                      throw new IOException("Décodage impossible : " + e.getMessage());
+                  } finally {
+                      if (lame != 0) LameJni.fermer(lame);
+                      try { if (out != null) out.close(); } catch (Exception e) { /* rien */ }
+                      try {
+                          if (codec != null) {
+                              codec.stop();
+                              codec.release();
+                          }
+                      } catch (Exception e) { /* rien */ }
+                      ex.release();
+                  }
+              }
+          }
+          EOF
+
           cat > app/src/main/java/fr/vanessa/outilaudio/Decodeur.java <<'EOF'
           package fr.vanessa.outilaudio;
 
@@ -259,6 +419,39 @@ jobs:
                       ex.release();
                   }
               }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/LameJni.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          /** Encodeur mp3 LAME (bibliothèque native fabriquée par le workflow). Sortie : 44 100 Hz, stéréo, 128 kbit/s. */
+          public class LameJni {
+              private static boolean charge = false;
+              private static String erreurChargement = null;
+
+              public static synchronized String charger() {
+                  if (!charge && erreurChargement == null) {
+                      try {
+                          System.loadLibrary("audiolame");
+                          charge = true;
+                      } catch (Throwable e) {
+                          erreurChargement = "Encodeur mp3 indisponible : " + e.getMessage();
+                      }
+                  }
+                  return erreurChargement;
+              }
+
+              /** Crée un encodeur ; entrée = fréquence donnée, stéréo entrelacée 16 bits. Retourne 0 en cas d'échec. */
+              public static native long init(int freqEntree, int debitKbps);
+
+              /** Encode nEch échantillons par canal (tableau entrelacé gauche/droite). Retourne le nombre d'octets écrits, < 0 si erreur. */
+              public static native int encoder(long h, short[] pcm, int nEch, byte[] sortie);
+
+              /** Termine l'encodage. Retourne le nombre d'octets écrits, < 0 si erreur. */
+              public static native int terminer(long h, byte[] sortie);
+
+              public static native void fermer(long h);
           }
           EOF
 
@@ -443,7 +636,7 @@ jobs:
                       }
                   }
 
-                  /** Lance un traitement ("normalisation" ou "fusion") sur la liste de chemins (tableau JSON). Retourne "ok" ou une erreur. */
+                  /** Lance un traitement ("normalisation", "fusion" ou "conversion") sur la liste de chemins (tableau JSON). Retourne "ok" ou une erreur. */
                   @JavascriptInterface
                   public String lancer(String type, String cheminsJson) {
                       try {
@@ -1071,6 +1264,7 @@ jobs:
                               try {
                                   if (type.equals("normalisation")) normaliser();
                                   else if (type.equals("fusion")) fusionner();
+                                  else if (type.equals("conversion")) convertir();
                                   else erreurTout("Fonction pas encore disponible");
                               } catch (Throwable e) {
                                   erreurTout("Erreur : " + e.getMessage());
@@ -1208,6 +1402,44 @@ jobs:
                   }
               }
 
+              // ---- conversion
+
+              private static void convertir() {
+                  int n = lignes.size();
+                  for (int i = 0; i < n; i++) {
+                      final int idx = i;
+                      final Ligne l = lignes.get(i);
+                      synchronized (V) { l.etat = "encours"; l.pct = 0; }
+                      majGlobal(i, 0);
+                      File tmp = null;
+                      try {
+                          File f = new File(l.chemin);
+                          if (!f.isFile()) throw new Exception("Fichier introuvable");
+                          String nom = f.getName();
+                          int pt = nom.lastIndexOf('.');
+                          String base = pt > 0 ? nom.substring(0, pt) : nom;
+                          File dir = f.getParentFile();
+                          File dest = nomLibre(dir, base, "mp3");
+                          tmp = new File(dir, "." + dest.getName() + ".part");
+                          Convertisseur.convertir(f, tmp, new Mp3.Prog() {
+                              public void pct(int p) {
+                                  synchronized (V) { l.pct = p; }
+                                  majGlobal(idx, p);
+                              }
+                              public boolean annule() { return false; }
+                          });
+                          if (dest.exists()) dest = nomLibre(dir, base, "mp3");
+                          if (!tmp.renameTo(dest)) throw new Exception("Impossible d'écrire le fichier");
+                          tmp = null;
+                          synchronized (V) { l.etat = "ok"; l.pct = 100; l.msg = "Créé : " + dest.getName(); }
+                      } catch (Throwable e) {
+                          if (tmp != null) tmp.delete();
+                          synchronized (V) { l.etat = "erreur"; l.msg = String.valueOf(e.getMessage()); }
+                      }
+                      majGlobal(i, 100);
+                  }
+              }
+
               // ---- fusion
 
               static File nomLibre(File dir, String base, String ext) {
@@ -1336,6 +1568,110 @@ jobs:
               }
           }
           EOF
+
+      - name: Fabriquer l'encodeur mp3 (LAME)
+        run: |
+          set -e
+          mkdir -p lame-src jnicfg app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" \
+            || curl -fL --retry 5 --retry-delay 3 -o lame.tar.gz "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz"
+          tar xzf lame.tar.gz -C lame-src --strip-components=1
+          test -f lame-src/libmp3lame/lame.c
+          test -f lame-src/include/lame.h
+
+          cat > jnicfg/config.h <<'EOF'
+          #define STDC_HEADERS 1
+          #define HAVE_STDINT_H 1
+          #define HAVE_INTTYPES_H 1
+          #define HAVE_LIMITS_H 1
+          #define HAVE_STRING_H 1
+          #define HAVE_STDLIB_H 1
+          #define HAVE_ERRNO_H 1
+          #define HAVE_FCNTL_H 1
+          #define HAVE_MEMCPY 1
+          #define HAVE_STRCHR 1
+          #define LAME_LIBRARY_BUILD 1
+          #define PACKAGE "lame"
+          #define VERSION "3.100"
+          #define SIZEOF_DOUBLE 8
+          #define SIZEOF_FLOAT 4
+          #define SIZEOF_INT 4
+          #define SIZEOF_LONG __SIZEOF_LONG__
+          #define SIZEOF_LONG_LONG 8
+          #define SIZEOF_SHORT 2
+          #define SIZEOF_UNSIGNED_INT 4
+          #define SIZEOF_UNSIGNED_LONG __SIZEOF_LONG__
+          #define SIZEOF_UNSIGNED_LONG_LONG 8
+          #define SIZEOF_UNSIGNED_SHORT 2
+          EOF
+
+          cat > lamejni.c <<'EOF'
+          #include <jni.h>
+          #include <stdlib.h>
+          #include <stdint.h>
+          #include "lame.h"
+
+          JNIEXPORT jlong JNICALL Java_fr_vanessa_outilaudio_LameJni_init(JNIEnv *env, jclass c, jint freq, jint kbps) {
+              lame_global_flags *g = lame_init();
+              if (!g) return 0;
+              lame_set_in_samplerate(g, freq);
+              lame_set_out_samplerate(g, 44100);
+              lame_set_num_channels(g, 2);
+              lame_set_mode(g, STEREO);
+              lame_set_VBR(g, vbr_off);
+              lame_set_brate(g, kbps);
+              lame_set_quality(g, 2);
+              lame_set_bWriteVbrTag(g, 0);
+              if (lame_init_params(g) < 0) {
+                  lame_close(g);
+                  return 0;
+              }
+              return (jlong)(intptr_t)g;
+          }
+
+          JNIEXPORT jint JNICALL Java_fr_vanessa_outilaudio_LameJni_encoder(JNIEnv *env, jclass c, jlong h, jshortArray pcm, jint n, jbyteArray out) {
+              lame_global_flags *g = (lame_global_flags *)(intptr_t)h;
+              jsize cap = (*env)->GetArrayLength(env, out);
+              jshort *p = (*env)->GetShortArrayElements(env, pcm, NULL);
+              jbyte *o = (*env)->GetByteArrayElements(env, out, NULL);
+              if (!p || !o) {
+                  if (p) (*env)->ReleaseShortArrayElements(env, pcm, p, JNI_ABORT);
+                  if (o) (*env)->ReleaseByteArrayElements(env, out, o, JNI_ABORT);
+                  return -100;
+              }
+              int r = lame_encode_buffer_interleaved(g, (short *)p, n, (unsigned char *)o, cap);
+              (*env)->ReleaseShortArrayElements(env, pcm, p, JNI_ABORT);
+              (*env)->ReleaseByteArrayElements(env, out, o, 0);
+              return r;
+          }
+
+          JNIEXPORT jint JNICALL Java_fr_vanessa_outilaudio_LameJni_terminer(JNIEnv *env, jclass c, jlong h, jbyteArray out) {
+              lame_global_flags *g = (lame_global_flags *)(intptr_t)h;
+              jsize cap = (*env)->GetArrayLength(env, out);
+              jbyte *o = (*env)->GetByteArrayElements(env, out, NULL);
+              if (!o) return -100;
+              int r = lame_encode_flush(g, (unsigned char *)o, cap);
+              (*env)->ReleaseByteArrayElements(env, out, o, 0);
+              return r;
+          }
+
+          JNIEXPORT void JNICALL Java_fr_vanessa_outilaudio_LameJni_fermer(JNIEnv *env, jclass c, jlong h) {
+              if (h) lame_close((lame_global_flags *)(intptr_t)h);
+          }
+          EOF
+
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | tail -1)}}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SRC=$(ls lame-src/libmp3lame/*.c | grep -v mpglib_interface.c)
+          for cible in aarch64-linux-android30:arm64-v8a armv7a-linux-androideabi30:armeabi-v7a; do
+            triple="${cible%%:*}"
+            abi="${cible##*:}"
+            "$BIN/${triple}-clang" -shared -fPIC -O2 -w -DHAVE_CONFIG_H \
+              -I jnicfg -I lame-src/include -I lame-src/libmp3lame -I lame-src \
+              $SRC lamejni.c -o "app/src/main/jniLibs/$abi/libaudiolame.so" \
+              -lm -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s
+            ls -la "app/src/main/jniLibs/$abi/"
+          done
 
       - name: Compiler l'application
         run: gradle assembleDebug --no-daemon --stacktrace
