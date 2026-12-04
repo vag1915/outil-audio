@@ -129,10 +129,10 @@ h1:focus { outline: none; }
   var OUTILS = {
     montage: { titre: 'Montage', dispo: false },
     fusion: { titre: 'Fusion', action: 'Fusionner', type: 'fusion', filtre: 'mp3', min: 2 },
-    conversion: { titre: 'Conversion', dispo: false },
+    conversion: { titre: 'Conversion', action: 'Convertir', type: 'conversion', filtre: 'mp3,m4a', min: 1 },
     normalisation: { titre: 'Normalisation', action: 'Normaliser', type: 'normalisation', filtre: 'mp3', min: 1 }
   };
-  var listes = { fusion: [], normalisation: [] };
+  var listes = { fusion: [], normalisation: [], conversion: [] };
   var courant = null;       // outil affiché
   var vue = 'accueil';      // accueil | outil | nav
   var nav = null;           // dernier résultat de lister()
