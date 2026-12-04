@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Outil audio</title>
+<style>
+:root { --noir: #000; --blanc: #fff; --gris: #bdbdbd; --ligne: #fff; --focus: #ffe600; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--noir); color: var(--blanc); font: 700 22px/1.4 Arial, Helvetica, sans-serif;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-top: max(12px, env(safe-area-inset-top, 0px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
+button { font: inherit; color: var(--blanc); background: var(--noir); border: 3px solid var(--ligne); border-radius: 14px; padding: 12px 18px; min-height: 64px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:active { background: var(--blanc); color: var(--noir); }
+button:disabled { opacity: 0.4; }
+button:focus-visible, input:focus-visible, h1:focus-visible { outline: 6px solid var(--focus); outline-offset: 3px; }
+h1 { font-size: 30px; margin: 0; }
+h1:focus { outline: none; }
+.page { height: 100%; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.entete { display: flex; align-items: center; gap: 14px; }
+.entete h1 { flex: 1; text-align: left; }
+.retour { min-width: 120px; }
+.menu { display: flex; flex-direction: column; gap: 18px; margin-top: 8px; }
+.menu button { min-height: 92px; font-size: 28px; }
+.rang { display: flex; gap: 12px; }
+.rang button { flex: 1; }
+.liste { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.liste li { border: 2px solid var(--ligne); border-radius: 12px; padding: 10px 14px; overflow-wrap: anywhere; }
+.liste .msg { display: block; font-weight: 400; font-size: 18px; margin-top: 4px; }
+.vide { font-weight: 400; color: var(--gris); padding: 8px 2px; }
+.barre { position: relative; height: 34px; border: 2px solid var(--blanc); border-radius: 8px; overflow: hidden; margin-top: 8px; }
+.barre > div { height: 100%; width: 0; background: var(--blanc); }
+.barre > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; mix-blend-mode: difference; color: #fff; }
+.global { padding-top: 4px; }
+.global .barre { height: 44px; margin-top: 4px; }
+.etiquette { font-size: 18px; font-weight: 400; }
+.info { font-weight: 400; font-size: 20px; }
+.chemin { font-weight: 400; font-size: 18px; color: var(--gris); overflow-wrap: anywhere; }
+.nav-liste { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.nav-liste button { text-align: left; display: flex; align-items: center; gap: 12px; }
+.nav-liste svg { width: 30px; height: 30px; flex: none; }
+.fichier { display: flex; align-items: center; gap: 14px; border: 2px solid var(--ligne); border-radius: 12px; padding: 12px 14px; min-height: 64px; }
+.fichier input { width: 34px; height: 34px; flex: none; accent-color: #fff; }
+.fichier .nom { flex: 1; overflow-wrap: anywhere; }
+.fichier small { font-weight: 400; font-size: 17px; color: var(--gris); white-space: nowrap; }
+.bas { display: flex; gap: 12px; padding-top: 4px; }
+.bas button { flex: 1; }
+.perm { border: 3px solid var(--focus); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.perm p { margin: 0; font-weight: 400; }
+#termine { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; z-index: 10; padding: 24px; text-align: center; }
+#termine h2 { font-size: clamp(52px, 15vw, 120px); margin: 0; }
+#termine p { margin: 0; font-weight: 400; font-size: 24px; max-width: 30em; overflow-wrap: anywhere; }
+#termine button { min-width: 200px; min-height: 84px; font-size: 32px; }
+</style>
+</head>
+<body>
+
+<!-- ACCUEIL -->
+<main class="page" id="p-accueil">
+  <h1 id="t-accueil" tabindex="-1">Outil audio</h1>
+  <div class="perm" id="perm-accueil" hidden>
+    <p>Pour lire et modifier tes fichiers audio, l'application a besoin de l'accès à tous les fichiers.</p>
+    <button type="button" id="b-perm-accueil">Autoriser l'accès aux fichiers</button>
+  </div>
+  <nav class="menu" aria-label="Fonctions">
+    <button type="button" data-ouvrir="montage">Montage</button>
+    <button type="button" data-ouvrir="fusion">Fusion</button>
+    <button type="button" data-ouvrir="conversion">Conversion</button>
+    <button type="button" data-ouvrir="normalisation">Normalisation</button>
+  </nav>
+</main>
+
+<!-- PAGE D'OUTIL -->
+<main class="page" id="p-outil" hidden>
+  <div class="entete">
+    <button type="button" class="retour" id="b-retour-outil">Retour</button>
+    <h1 id="t-outil" tabindex="-1"></h1>
+  </div>
+  <div id="bientot" hidden><p class="info">Cette fonction arrive dans la prochaine version de l'application.</p></div>
+  <div id="zone-outil" style="display:contents">
+    <div class="rang">
+      <button type="button" id="b-parcourir">Parcourir</button>
+      <button type="button" id="b-action"></button>
+    </div>
+    <p class="info" id="statut" role="status"></p>
+    <ul class="liste" id="liste" aria-label="Fichiers sélectionnés"></ul>
+    <div class="global" id="global" hidden>
+      <div class="etiquette">Progression globale</div>
+      <div class="barre" role="progressbar" aria-label="Progression globale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="g-barre"></div><span id="g-pct">0 %</span></div>
+    </div>
+  </div>
+</main>
+
+<!-- NAVIGATEUR DE FICHIERS -->
+<main class="page" id="p-nav" hidden>
+  <div class="entete">
+    <button type="button" class="retour" id="b-retour-nav">Retour</button>
+    <h1 id="t-nav" tabindex="-1">Parcourir</h1>
+  </div>
+  <div class="perm" id="perm-nav" hidden>
+    <p>Pour parcourir tes fichiers, l'application a besoin de l'accès à tous les fichiers. Appuie sur le bouton, active « Autoriser l'accès à tous les fichiers » puis reviens ici.</p>
+    <button type="button" id="b-perm-nav">Autoriser l'accès aux fichiers</button>
+  </div>
+  <div id="zone-nav" style="display:contents">
+    <div class="chemin" id="chemin"></div>
+    <div class="nav-liste" id="nav-liste"></div>
+    <div class="bas">
+      <button type="button" id="b-tout">Sélectionner tout</button>
+      <button type="button" id="b-valider">Valider</button>
+    </div>
+  </div>
+</main>
+
+<!-- MESSAGE DE FIN -->
+<div id="termine" role="alertdialog" aria-modal="true" aria-labelledby="termine-titre" hidden>
+  <h2 id="termine-titre">Terminé</h2>
+  <p id="termine-detail"></p>
+  <button type="button" id="b-ok">OK</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var AND = window.Android || null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  var OUTILS = {
+    montage: { titre: 'Montage', dispo: false },
+    fusion: { titre: 'Fusion', action: 'Fusionner', type: 'fusion', filtre: 'mp3', min: 2 },
+    conversion: { titre: 'Conversion', dispo: false },
+    normalisation: { titre: 'Normalisation', action: 'Normaliser', type: 'normalisation', filtre: 'mp3', min: 1 }
+  };
+  var listes = { fusion: [], normalisation: [] };
+  var courant = null;       // outil affiché
+  var vue = 'accueil';      // accueil | outil | nav
+  var nav = null;           // dernier résultat de lister()
+  var selection = null;     // chemin -> {chemin, nom}
+  var etat = null;          // dernier état du traitement
+  var minuteur = null;
+  var lignesRendues = '';
+  var dernier = '';        // dernier dossier ouvert
+
+  function trier(a, b) { return a.nom.localeCompare(b.nom, 'fr', { numeric: true, sensitivity: 'base' }); }
+  function taille(o) {
+    if (o < 1024 * 1024) return Math.max(1, Math.round(o / 1024)) + ' Ko';
+    return (o / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  }
+  function perm() { return AND ? AND.permission() : true; }
+
+  function montrer(v, focus) {
+    vue = v;
+    $('p-accueil').hidden = v !== 'accueil';
+    $('p-outil').hidden = v !== 'outil';
+    $('p-nav').hidden = v !== 'nav';
+    var t = v === 'accueil' ? $('t-accueil') : v === 'outil' ? $('t-outil') : $('t-nav');
+    if (focus !== false) t.focus();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- accueil
+  function majPermAccueil() { $('perm-accueil').hidden = perm(); }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-ouvrir]'), function (b) {
+    b.addEventListener('click', function () { ouvrirOutil(b.getAttribute('data-ouvrir')); });
+  });
+  $('b-perm-accueil').addEventListener('click', function () { if (AND) AND.demanderPermission(); });
+  $('b-perm-nav').addEventListener('click', function () { if (AND) AND.demanderPermission(); });
+
+  // ---------- page d'outil
+  function ouvrirOutil(nom) {
+    courant = nom;
+    var o = OUTILS[nom];
+    $('t-outil').textContent = o.titre;
+    var dispo = o.dispo !== false;
+    $('bientot').hidden = dispo;
+    $('zone-outil').style.display = dispo ? 'contents' : 'none';
+    if (dispo) {
+      $('b-action').textContent = o.action;
+      lignesRendues = '';
+      rendreListe();
+    }
+    montrer('outil');
+  }
+
+  function enTraitement() { return etat && etat.type === courant && (etat.actif || etat.termine); }
+
+  function rendreListe() {
+    var o = OUTILS[courant];
+    if (!o || o.dispo === false) return;
+    var ul = $('liste');
+    var occupe = enTraitement();
+    var fich = occupe ? etat.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom, etat: f.etat, pct: f.pct, msg: f.msg }; })
+      : listes[courant].map(function (f) { return { chemin: f.chemin, nom: f.nom, etat: f.etat || '', pct: 0, msg: f.msg || '' }; });
+    var cle = (occupe ? 'T' : 'L') + fich.map(function (f) { return f.chemin; }).join('|') + (occupe ? '' : fich.map(function (f) { return f.msg; }).join('|'));
+    if (cle !== lignesRendues) {
+      lignesRendues = cle;
+      ul.innerHTML = '';
+      if (!fich.length) {
+        var v = document.createElement('li');
+        v.className = 'vide';
+        v.style.border = '0';
+        v.textContent = 'Aucun fichier. Appuie sur Parcourir pour en choisir.';
+        ul.appendChild(v);
+      }
+      fich.forEach(function (f, i) {
+        var li = document.createElement('li');
+        li.setAttribute('data-i', i);
+        var nom = document.createElement('div');
+        nom.textContent = f.nom;
+        li.appendChild(nom);
+        var msg = document.createElement('span');
+        msg.className = 'msg';
+        li.appendChild(msg);
+        if (occupe) {
+          var b = document.createElement('div');
+          b.className = 'barre';
+          b.setAttribute('role', 'progressbar');
+          b.setAttribute('aria-label', 'Progression de ' + f.nom);
+          b.setAttribute('aria-valuemin', '0');
+          b.setAttribute('aria-valuemax', '100');
+          b.innerHTML = '<div></div><span></span>';
+          li.appendChild(b);
+        }
+        ul.appendChild(li);
+      });
+    }
+    Array.prototype.forEach.call(ul.querySelectorAll('li[data-i]'), function (li, i) {
+      var f = fich[i];
+      var m = li.querySelector('.msg');
+      var texte = f.etat === 'erreur' ? 'Erreur : ' + f.msg : (f.etat === 'ok' ? f.msg : '');
+      if (m.textContent !== texte) m.textContent = texte;
+      var b = li.querySelector('.barre');
+      if (b) {
+        b.firstChild.style.width = f.pct + '%';
+        b.lastChild.textContent = f.pct + ' %';
+        b.setAttribute('aria-valuenow', f.pct);
+      }
+    });
+    $('global').hidden = !occupe;
+    if (occupe) {
+      $('g-barre').style.width = etat.global + '%';
+      $('g-pct').textContent = etat.global + ' %';
+      $('global').querySelector('.barre').setAttribute('aria-valuenow', etat.global);
+    }
+    var bloque = etat && etat.actif;
+    $('b-parcourir').disabled = !!bloque;
+    $('b-action').disabled = !!bloque || !listes[courant].length;
+    $('b-retour-outil').disabled = false;
+  }
+
+  $('b-retour-outil').addEventListener('click', function () { courant = null; majPermAccueil(); montrer('accueil'); });
+
+  $('b-action').addEventListener('click', function () {
+    var o = OUTILS[courant];
+    var l = listes[courant].slice();
+    if (l.length < (o.min || 1)) {
+      $('statut').textContent = 'Il faut au moins ' + o.min + ' fichiers.';
+      return;
+    }
+    if (o.type === 'fusion') l.sort(trier);
+    if (o.type === 'fusion') listes[courant] = l;
+    $('statut').textContent = '';
+    var r = AND ? AND.lancer(o.type, JSON.stringify(l.map(function (f) { return f.chemin; }))) : 'Pas de pont Android';
+    if (r !== 'ok') { $('statut').textContent = r; return; }
+    lignesRendues = '';
+    sonder();
+    demarrerSonde();
+  });
+
+  // ---------- suivi du traitement
+  function sonder() {
+    if (!AND) return;
+    var e;
+    try { e = JSON.parse(AND.etat()); } catch (x) { return; }
+    etat = e;
+    if (!courant && (e.actif || e.termine)) {
+      // retour dans l'application pendant ou après un traitement
+      if (OUTILS[e.type]) {
+        if (!listes[e.type].length) {
+          listes[e.type] = e.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom }; });
+        }
+        ouvrirOutil(e.type);
+      }
+    }
+    if (courant) rendreListe();
+    if (e.termine && !e.actif) {
+      arreterSonde();
+      afficherTermine(e);
+    } else if (!e.actif && !e.termine) {
+      arreterSonde();
+    }
+  }
+  function demarrerSonde() { if (!minuteur) minuteur = setInterval(sonder, 400); }
+  function arreterSonde() { if (minuteur) { clearInterval(minuteur); minuteur = null; } }
+
+  function afficherTermine(e) {
+    var ok = 0, err = 0;
+    e.fichiers.forEach(function (f) { if (f.etat === 'erreur') err++; else ok++; });
+    var txt = [];
+    if (e.resume) txt.push(e.resume);
+    if (e.type === 'normalisation') txt.push(ok + (ok > 1 ? ' fichiers traités' : ' fichier traité'));
+    if (err) txt.push(err + (err > 1 ? ' erreurs' : ' erreur') + '. Les fichiers concernés restent dans la liste.');
+    $('termine-detail').textContent = txt.join(' ');
+    $('termine').hidden = false;
+    $('b-ok').focus();
+  }
+
+  $('b-ok').addEventListener('click', function () {
+    $('termine').hidden = true;
+    var e = AND ? JSON.parse(AND.acquitter()) : { fichiers: [] };
+    etat = null;
+    var reste = e.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom, etat: 'erreur', msg: f.msg }; });
+    if (courant) {
+      listes[courant] = reste;
+      lignesRendues = '';
+      rendreListe();
+      $('b-parcourir').focus();
+    }
+  });
+
+  // ---------- navigateur de fichiers
+  var ICONE_DOSSIER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h7l2 2h11v12H2z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+  var ICONE_HAUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 12l7-7 7 7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  $('b-parcourir').addEventListener('click', function () {
+    var o = OUTILS[courant];
+    selection = {};
+    listes[courant].forEach(function (f) { selection[f.chemin] = { chemin: f.chemin, nom: f.nom }; });
+    montrer('nav');
+    ouvrirNav(null);
+  });
+
+  function majPermNav() {
+    var ok = perm();
+    $('perm-nav').hidden = ok;
+    $('zone-nav').style.display = ok ? 'contents' : 'none';
+    return ok;
+  }
+
+  function ouvrirNav(chemin) {
+    if (!majPermNav()) return;
+    var o = OUTILS[courant];
+    if (chemin === null) {
+      // première ouverture : dossier du premier fichier déjà choisi, sinon les emplacements de stockage
+      var l = listes[courant];
+      if (l.length) chemin = l[0].chemin.replace(/\/[^\/]*$/, '');
+      else chemin = dernier;
+    }
+    var r;
+    try { r = JSON.parse(AND ? AND.lister(chemin, o.filtre) : '{"dossiers":[],"fichiers":[],"chemin":"","parent":null}'); } catch (x) { r = { dossiers: [], fichiers: [], chemin: '', parent: null, erreur: 'Lecture impossible' }; }
+    nav = r;
+    if (r.chemin) dernier = r.chemin;
+    rendreNav();
+  }
+
+  function rendreNav() {
+    var z = $('nav-liste');
+    z.innerHTML = '';
+    $('chemin').textContent = nav.chemin ? nav.chemin : 'Emplacements de stockage';
+    if (nav.erreur) {
+      var p = document.createElement('p');
+      p.className = 'info';
+      p.textContent = nav.erreur;
+      z.appendChild(p);
+    }
+    if (nav.parent !== null && nav.parent !== undefined) {
+      var h = document.createElement('button');
+      h.type = 'button';
+      h.setAttribute('aria-label', 'Dossier parent');
+      h.innerHTML = ICONE_HAUT + '<span>Dossier parent</span>';
+      h.addEventListener('click', function () { ouvrirNav(nav.parent); });
+      z.appendChild(h);
+    }
+    nav.dossiers.forEach(function (d) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('aria-label', 'Dossier ' + d.nom);
+      b.innerHTML = ICONE_DOSSIER + '<span></span>';
+      b.lastChild.textContent = d.nom;
+      b.addEventListener('click', function () { ouvrirNav(d.chemin); });
+      z.appendChild(b);
+    });
+    nav.fichiers.forEach(function (f) {
+      var lab = document.createElement('label');
+      lab.className = 'fichier';
+      var c = document.createElement('input');
+      c.type = 'checkbox';
+      c.checked = !!selection[f.chemin];
+      c.addEventListener('change', function () {
+        if (c.checked) selection[f.chemin] = { chemin: f.chemin, nom: f.nom }; else delete selection[f.chemin];
+        majBoutonTout();
+      });
+      var n = document.createElement('span');
+      n.className = 'nom';
+      n.textContent = f.nom;
+      var s = document.createElement('small');
+      s.textContent = f.taille ? taille(f.taille) : '';
+      lab.appendChild(c);
+      lab.appendChild(n);
+      lab.appendChild(s);
+      z.appendChild(lab);
+    });
+    if (!nav.fichiers.length && !nav.erreur && nav.chemin) {
+      var v = document.createElement('p');
+      v.className = 'vide';
+      v.textContent = 'Aucun fichier compatible dans ce dossier.';
+      z.appendChild(v);
+    }
+    majBoutonTout();
+  }
+
+  function majBoutonTout() {
+    var tous = nav && nav.fichiers.length && nav.fichiers.every(function (f) { return selection[f.chemin]; });
+    $('b-tout').textContent = tous ? 'Tout désélectionner' : 'Sélectionner tout';
+    $('b-tout').disabled = !nav || !nav.fichiers.length;
+  }
+
+  $('b-tout').addEventListener('click', function () {
+    var tous = nav.fichiers.every(function (f) { return selection[f.chemin]; });
+    nav.fichiers.forEach(function (f) {
+      if (tous) delete selection[f.chemin]; else selection[f.chemin] = { chemin: f.chemin, nom: f.nom };
+    });
+    var cases = document.querySelectorAll('#nav-liste input[type=checkbox]');
+    Array.prototype.forEach.call(cases, function (c, i) { c.checked = !tous; });
+    majBoutonTout();
+  });
+
+  $('b-valider').addEventListener('click', function () {
+    var l = Object.keys(selection).map(function (k) { return selection[k]; });
+    if (OUTILS[courant].type === 'fusion') l.sort(trier);
+    listes[courant] = l;
+    $('statut').textContent = '';
+    lignesRendues = '';
+    montrer('outil', false);
+    rendreListe();
+    $('b-parcourir').focus();
+  });
+
+  $('b-retour-nav').addEventListener('click', function () { montrer('outil', false); rendreListe(); $('b-parcourir').focus(); });
+
+  // ---------- retour à l'application (autorisation accordée) et bouton Retour d'Android
+  function auRetour() {
+    if (vue === 'accueil') majPermAccueil();
+    if (vue === 'nav') { if (majPermNav() && !nav) ouvrirNav(null); }
+    sonder();
+    if (etat && etat.actif) demarrerSonde();
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) auRetour(); });
+  window.addEventListener('focus', auRetour);
+
+  window.__retour = function () {
+    if ($('termine').hidden === false) return true;
+    if (vue === 'nav') { $('b-retour-nav').click(); return true; }
+    if (vue === 'outil') { $('b-retour-outil').click(); return true; }
+    return false;
+  };
+
+  // ---------- démarrage
+  majPermAccueil();
+  montrer('accueil', false);
+  sonder();
+  if (etat && etat.actif) demarrerSonde();
+  window.__outil = { listes: listes, get etat() { return etat; } };
+})();
+</script>
+</body>
+</html>
