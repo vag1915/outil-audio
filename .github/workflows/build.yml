@@ -1,0 +1,1350 @@
+name: Fabriquer OutilAudio.apk
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer les fichiers
+        uses: actions/checkout@v4
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Installer Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Créer le projet Android
+        run: |
+          set -e
+          test -f outil-audio.html
+          mkdir -p app/src/main/assets app/src/main/java/fr/vanessa/outilaudio
+          cp outil-audio.html app/src/main/assets/index.html
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "OutilAudio"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'fr.vanessa.outilaudio'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'fr.vanessa.outilaudio'
+                  minSdk 30
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.debug
+                  }
+              }
+          }
+          tasks.withType(JavaCompile) {
+              options.encoding = 'UTF-8'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application
+                  android:label="Outil audio"
+                  android:allowBackup="false"
+                  android:largeHeap="true"
+                  android:theme="@android:style/Theme.Black.NoTitleBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|keyboardHidden|keyboard|smallestScreenSize|screenLayout">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".TravailService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/Decodeur.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import android.media.MediaCodec;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+
+          import java.io.File;
+          import java.io.IOException;
+          import java.nio.ByteBuffer;
+          import java.nio.ByteOrder;
+          import java.nio.ShortBuffer;
+
+          /** Décode un fichier audio avec les décodeurs d'Android et mesure son volume (ReplayGain). */
+          public class Decodeur {
+
+              public static class Mesure {
+                  public double gain;   // dB à appliquer pour atteindre 89 dB
+                  public int crete;     // plus grand échantillon (échelle 16 bits)
+              }
+
+              public static Mesure mesurer(File fich, Mp3.Prog cb) throws IOException {
+                  MediaExtractor ex = new MediaExtractor();
+                  MediaCodec codec = null;
+                  try {
+                      ex.setDataSource(fich.getAbsolutePath());
+                      int piste = -1;
+                      MediaFormat fmt = null;
+                      String mime = null;
+                      for (int i = 0; i < ex.getTrackCount(); i++) {
+                          MediaFormat mf = ex.getTrackFormat(i);
+                          String m = mf.getString(MediaFormat.KEY_MIME);
+                          if (m != null && m.startsWith("audio/")) {
+                              piste = i;
+                              fmt = mf;
+                              mime = m;
+                              break;
+                          }
+                      }
+                      if (piste < 0) throw new IOException("Aucune piste audio");
+                      ex.selectTrack(piste);
+                      long duree = fmt.containsKey(MediaFormat.KEY_DURATION) ? fmt.getLong(MediaFormat.KEY_DURATION) : 0;
+                      int sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                      int nch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+
+                      codec = MediaCodec.createDecoderByType(mime);
+                      codec.configure(fmt, null, null, 0);
+                      codec.start();
+
+                      ReplayGain rg = new ReplayGain(sr, nch);
+                      boolean flottant = false;
+                      boolean debut = true;
+                      boolean finEntree = false, finSortie = false;
+                      MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                      int dernier = -1;
+                      while (!finSortie) {
+                          if (cb != null && cb.annule()) throw new IOException("Annulé");
+                          if (!finEntree) {
+                              int ib = codec.dequeueInputBuffer(10000);
+                              if (ib >= 0) {
+                                  ByteBuffer b = codec.getInputBuffer(ib);
+                                  int n = ex.readSampleData(b, 0);
+                                  if (n < 0) {
+                                      codec.queueInputBuffer(ib, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                      finEntree = true;
+                                  } else {
+                                      long t = ex.getSampleTime();
+                                      codec.queueInputBuffer(ib, 0, n, t, 0);
+                                      ex.advance();
+                                      if (cb != null && duree > 0) {
+                                          int pc = (int) Math.min(100, 100L * t / duree);
+                                          if (pc != dernier) {
+                                              dernier = pc;
+                                              cb.pct(pc);
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          int ob = codec.dequeueOutputBuffer(bi, 10000);
+                          if (ob >= 0) {
+                              if (bi.size > 0) {
+                                  ByteBuffer o = codec.getOutputBuffer(ob);
+                                  o.position(bi.offset);
+                                  o.limit(bi.offset + bi.size);
+                                  o.order(ByteOrder.nativeOrder());
+                                  short[] tmp;
+                                  if (flottant) {
+                                      java.nio.FloatBuffer fb = o.asFloatBuffer();
+                                      float[] f = new float[fb.remaining()];
+                                      fb.get(f);
+                                      tmp = new short[f.length];
+                                      for (int i = 0; i < f.length; i++) {
+                                          float v = f[i] * 32768f;
+                                          tmp[i] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+                                      }
+                                  } else {
+                                      ShortBuffer sb = o.asShortBuffer();
+                                      tmp = new short[sb.remaining()];
+                                      sb.get(tmp);
+                                  }
+                                  debut = false;
+                                  rg.ajouter(tmp, tmp.length);
+                              }
+                              codec.releaseOutputBuffer(ob, false);
+                              if ((bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) finSortie = true;
+                          } else if (ob == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                              MediaFormat nf = codec.getOutputFormat();
+                              if (nf.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                  flottant = nf.getInteger(MediaFormat.KEY_PCM_ENCODING) == 4; // ENCODING_PCM_FLOAT
+                              }
+                              if (debut && nf.containsKey(MediaFormat.KEY_SAMPLE_RATE) && nf.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                  int sr2 = nf.getInteger(MediaFormat.KEY_SAMPLE_RATE), nc2 = nf.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                                  if (sr2 != sr || nc2 != nch) {
+                                      sr = sr2;
+                                      nch = nc2;
+                                      rg = new ReplayGain(sr, nch);
+                                  }
+                              }
+                          }
+                      }
+                      Mesure m = new Mesure();
+                      m.gain = rg.gain();
+                      m.crete = rg.crete();
+                      return m;
+                  } catch (IllegalStateException e) {
+                      throw new IOException("Décodage impossible : " + e.getMessage());
+                  } finally {
+                      try {
+                          if (codec != null) {
+                              codec.stop();
+                              codec.release();
+                          }
+                      } catch (Exception e) { /* rien */ }
+                      ex.release();
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/MainActivity.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.Settings;
+          import android.view.View;
+          import android.view.accessibility.AccessibilityNodeInfo;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.File;
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.Collections;
+          import java.util.Comparator;
+          import java.util.List;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  if (Build.VERSION.SDK_INT >= 33
+                      && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+                  }
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.BLACK);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  web.setWebViewClient(new WebViewClient());
+                  // Le lecteur d'ecran annonce « vue web » : on presente la vue comme un simple conteneur.
+                  web.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                      @Override
+                      public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                          super.onInitializeAccessibilityNodeInfo(host, info);
+                          info.setClassName("android.view.View");
+                      }
+                  });
+                  web.addJavascriptInterface(new Pont(), "Android");
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/index.html");
+                  web.requestFocus();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  web.evaluateJavascript("(window.__retour ? window.__retour() : false)", new ValueCallback<String>() {
+                      @Override
+                      public void onReceiveValue(String v) {
+                          if (!"true".equals(v)) finish();
+                      }
+                  });
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (web != null) web.destroy();
+                  super.onDestroy();
+              }
+
+              private static String q(String s) {
+                  return JSONObject.quote(s);
+              }
+
+              public class Pont {
+
+                  @JavascriptInterface
+                  public boolean permission() {
+                      return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
+                  }
+
+                  @JavascriptInterface
+                  public void demanderPermission() {
+                      runOnUiThread(new Runnable() {
+                          @Override
+                          public void run() {
+                              try {
+                                  Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                      Uri.parse("package:" + getPackageName()));
+                                  startActivity(i);
+                              } catch (Exception e) {
+                                  startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                              }
+                          }
+                      });
+                  }
+
+                  /** Liste un dossier ; chemin vide = emplacements de stockage. filtre : extensions séparées par des virgules. */
+                  @JavascriptInterface
+                  public String lister(String chemin, String filtre) {
+                      try {
+                          JSONObject r = new JSONObject();
+                          JSONArray dossiers = new JSONArray(), fichiers = new JSONArray();
+                          if (chemin == null || chemin.length() == 0) {
+                              r.put("chemin", "");
+                              r.put("parent", JSONObject.NULL);
+                              File interne = Environment.getExternalStorageDirectory();
+                              JSONObject o = new JSONObject();
+                              o.put("nom", "Stockage interne");
+                              o.put("chemin", interne.getAbsolutePath());
+                              dossiers.put(o);
+                              File[] vols = new File("/storage").listFiles();
+                              if (vols != null) {
+                                  for (File v : vols) {
+                                      String n = v.getName();
+                                      if (n.equals("emulated") || n.equals("self") || !v.isDirectory() || !v.canRead()) continue;
+                                      JSONObject p = new JSONObject();
+                                      p.put("nom", "Carte mémoire (" + n + ")");
+                                      p.put("chemin", v.getAbsolutePath());
+                                      dossiers.put(p);
+                                  }
+                              }
+                          } else {
+                              File d = new File(chemin);
+                              r.put("chemin", d.getAbsolutePath());
+                              File par = d.getParentFile();
+                              String racine = Environment.getExternalStorageDirectory().getAbsolutePath();
+                              boolean racineVolume = d.getAbsolutePath().equals(racine) || (par != null && par.getAbsolutePath().equals("/storage"));
+                              r.put("parent", racineVolume || par == null ? "" : par.getAbsolutePath());
+                              File[] liste = d.listFiles();
+                              if (liste == null) {
+                                  r.put("erreur", "Dossier illisible");
+                              } else {
+                                  List<String> ext = Arrays.asList((filtre == null ? "mp3" : filtre.toLowerCase()).split(","));
+                                  List<File> ds = new ArrayList<File>(), fs = new ArrayList<File>();
+                                  for (File f : liste) {
+                                      if (f.getName().startsWith(".")) continue;
+                                      if (f.isDirectory()) ds.add(f);
+                                      else {
+                                          String n = f.getName().toLowerCase();
+                                          int k = n.lastIndexOf('.');
+                                          if (k >= 0 && ext.contains(n.substring(k + 1))) fs.add(f);
+                                      }
+                                  }
+                                  Comparator<File> cmp = new Comparator<File>() {
+                                      @Override
+                                      public int compare(File a, File b2) {
+                                          return a.getName().compareToIgnoreCase(b2.getName());
+                                      }
+                                  };
+                                  Collections.sort(ds, cmp);
+                                  Collections.sort(fs, cmp);
+                                  for (File f : ds) {
+                                      JSONObject o = new JSONObject();
+                                      o.put("nom", f.getName());
+                                      o.put("chemin", f.getAbsolutePath());
+                                      dossiers.put(o);
+                                  }
+                                  for (File f : fs) {
+                                      JSONObject o = new JSONObject();
+                                      o.put("nom", f.getName());
+                                      o.put("chemin", f.getAbsolutePath());
+                                      o.put("taille", f.length());
+                                      fichiers.put(o);
+                                  }
+                              }
+                          }
+                          r.put("dossiers", dossiers);
+                          r.put("fichiers", fichiers);
+                          return r.toString();
+                      } catch (Exception e) {
+                          return "{\"erreur\":" + q(String.valueOf(e.getMessage())) + ",\"dossiers\":[],\"fichiers\":[],\"chemin\":\"\",\"parent\":null}";
+                      }
+                  }
+
+                  /** Lance un traitement ("normalisation" ou "fusion") sur la liste de chemins (tableau JSON). Retourne "ok" ou une erreur. */
+                  @JavascriptInterface
+                  public String lancer(String type, String cheminsJson) {
+                      try {
+                          JSONArray a = new JSONArray(cheminsJson);
+                          List<String> l = new ArrayList<String>();
+                          for (int i = 0; i < a.length(); i++) l.add(a.getString(i));
+                          String err = Travail.preparer(type, l);
+                          if (err != null) return err;
+                          Intent i = new Intent(MainActivity.this, TravailService.class);
+                          try {
+                              startForegroundService(i);
+                          } catch (Exception e) {
+                              Travail.abandonner();
+                              return "Impossible de démarrer le traitement : " + e.getMessage();
+                          }
+                          return "ok";
+                      } catch (Exception e) {
+                          return "Erreur : " + e.getMessage();
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public String etat() {
+                      return Travail.etat();
+                  }
+
+                  @JavascriptInterface
+                  public String acquitter() {
+                      return Travail.acquitter();
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/Mp3.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.IOException;
+          import java.io.RandomAccessFile;
+          import java.util.List;
+
+          /** Lecture et modification sans perte des fichiers MP3 (trames Layer III). */
+          public class Mp3 {
+
+              public interface Prog {
+                  void pct(int p);
+                  boolean annule();
+              }
+
+              public static class Trame {
+                  public long pos;
+                  public int len;
+                  public int version;   // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+                  public int sr;
+                  public int nch;
+                  public boolean crc;
+                  public int sideLen;
+                  public boolean info;  // trame Xing / Info / VBRI (pas d'audio)
+                  public int samples() { return version == 3 ? 1152 : 576; }
+                  int sideDebut() { return 4 + (crc ? 2 : 0); }
+              }
+
+              public static class Resume {
+                  public long debut, fin;
+                  public int version, sr, nch;
+                  public int nTrames;
+                  public int minGG = 255, maxGG = 0;
+                  public long echantillons;
+              }
+
+              private static final int[] BR1 = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, -1};
+              private static final int[] BR2 = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, -1};
+              private static final int[] SR1 = {44100, 48000, 32000, 0};
+              private static final int[] SR2 = {22050, 24000, 16000, 0};
+              private static final int[] SR25 = {11025, 12000, 8000, 0};
+
+              /** Analyse un en-tête de 4 octets ; null s'il n'est pas valide (Layer III uniquement). */
+              public static Trame parse(byte[] h, long pos) {
+                  int b0 = h[0] & 0xFF, b1 = h[1] & 0xFF, b2 = h[2] & 0xFF, b3 = h[3] & 0xFF;
+                  if (b0 != 0xFF || (b1 & 0xE0) != 0xE0) return null;
+                  int ver = (b1 >> 3) & 3;
+                  if (ver == 1) return null;
+                  int layer = (b1 >> 1) & 3;
+                  if (layer != 1) return null;
+                  int bi = (b2 >> 4) & 15, si = (b2 >> 2) & 3;
+                  if (bi == 0 || bi == 15 || si == 3) return null;
+                  int br = (ver == 3 ? BR1[bi] : BR2[bi]) * 1000;
+                  int sr = ver == 3 ? SR1[si] : ver == 2 ? SR2[si] : SR25[si];
+                  int pad = (b2 >> 1) & 1;
+                  Trame t = new Trame();
+                  t.pos = pos;
+                  t.version = ver;
+                  t.sr = sr;
+                  t.nch = ((b3 >> 6) & 3) == 3 ? 1 : 2;
+                  t.crc = (b1 & 1) == 0;
+                  t.len = (ver == 3 ? 144 : 72) * br / sr + pad;
+                  t.sideLen = ver == 3 ? (t.nch == 1 ? 17 : 32) : (t.nch == 1 ? 9 : 17);
+                  if (t.len < 4 + t.sideLen) return null;
+                  return t;
+              }
+
+              /** Taille d'une étiquette ID3v2 au début du fichier (0 s'il n'y en a pas). */
+              static long tailleId3(RandomAccessFile f) throws IOException {
+                  if (f.length() < 10) return 0;
+                  byte[] h = new byte[10];
+                  f.seek(0);
+                  f.readFully(h);
+                  if (h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+                      long s = ((h[6] & 0x7F) << 21) | ((h[7] & 0x7F) << 14) | ((h[8] & 0x7F) << 7) | (h[9] & 0x7F);
+                      return 10 + s + ((h[5] & 0x10) != 0 ? 10 : 0);
+                  }
+                  return 0;
+              }
+
+              /** Parcours des trames audio, avec resynchronisation en cas de données parasites. */
+              public static class Marche {
+                  final RandomAccessFile f;
+                  final long taille;
+                  long pos;
+                  boolean premiere = true;
+                  final byte[] h = new byte[4];
+
+                  public Marche(RandomAccessFile f) throws IOException {
+                      this.f = f;
+                      this.taille = f.length();
+                      this.pos = tailleId3(f);
+                  }
+
+                  public Trame suivante() throws IOException {
+                      while (pos + 4 <= taille) {
+                          f.seek(pos);
+                          f.readFully(h);
+                          Trame t = parse(h, pos);
+                          if (t != null && pos + t.len <= taille && suiteValide(t)) {
+                              if (premiere) {
+                                  premiere = false;
+                                  t.info = estInfo(t);
+                              }
+                              pos += t.len;
+                              return t;
+                          }
+                          pos++;
+                      }
+                      return null;
+                  }
+
+                  private boolean suiteValide(Trame t) throws IOException {
+                      long n = t.pos + t.len;
+                      if (n + 4 > taille) return true;
+                      byte[] b = new byte[4];
+                      f.seek(n);
+                      f.readFully(b);
+                      Trame u = parse(b, n);
+                      if (u != null) return u.version == t.version && u.sr == t.sr;
+                      // étiquettes de fin de fichier
+                      return (b[0] == 'T' && b[1] == 'A' && b[2] == 'G') || (b[0] == 'A' && b[1] == 'P' && b[2] == 'E')
+                          || (b[0] == 'I' && b[1] == 'D' && b[2] == '3') || (b[0] == 'L' && b[1] == 'Y' && b[2] == 'R');
+                  }
+
+                  private boolean estInfo(Trame t) throws IOException {
+                      byte[] b = new byte[4];
+                      long o = t.pos + t.sideDebut() + t.sideLen;
+                      if (o + 4 <= t.pos + t.len) {
+                          f.seek(o);
+                          f.readFully(b);
+                          String s = new String(b, 0, 4, "ISO-8859-1");
+                          if (s.equals("Xing") || s.equals("Info")) return true;
+                      }
+                      o = t.pos + 36;
+                      if (o + 4 <= t.pos + t.len) {
+                          f.seek(o);
+                          f.readFully(b);
+                          if (new String(b, 0, 4, "ISO-8859-1").equals("VBRI")) return true;
+                      }
+                      return false;
+                  }
+              }
+
+              // ---- lecture / écriture de bits dans la zone « side info »
+
+              static int getBits(byte[] b, int off, int n) {
+                  int v = 0;
+                  for (int i = 0; i < n; i++) {
+                      int bit = off + i;
+                      v = (v << 1) | ((b[bit >> 3] >> (7 - (bit & 7))) & 1);
+                  }
+                  return v;
+              }
+
+              static void setBits(byte[] b, int off, int n, int v) {
+                  for (int i = 0; i < n; i++) {
+                      int bit = off + i, m = 1 << (7 - (bit & 7));
+                      if (((v >> (n - 1 - i)) & 1) != 0) b[bit >> 3] |= m; else b[bit >> 3] &= ~m;
+                  }
+              }
+
+              /** Position (en bits, depuis le début de la zone side info) du global_gain d'un granule/canal. */
+              static int posGain(Trame t, int gr, int ch) {
+                  if (t.version == 3) {
+                      int base = 9 + (t.nch == 1 ? 5 : 3) + 4 * t.nch;
+                      return base + (gr * t.nch + ch) * 59 + 21;
+                  }
+                  int base = 8 + (t.nch == 1 ? 1 : 2);
+                  return base + ch * 63 + 21;
+              }
+
+              static int granules(Trame t) { return t.version == 3 ? 2 : 1; }
+
+              static int crc16(byte[] d, int n) {
+                  int crc = 0xFFFF;
+                  for (int i = 0; i < n; i++) {
+                      crc ^= (d[i] & 0xFF) << 8;
+                      for (int k = 0; k < 8; k++) {
+                          crc = (crc & 0x8000) != 0 ? ((crc << 1) ^ 0x8005) : (crc << 1);
+                          crc &= 0xFFFF;
+                      }
+                  }
+                  return crc;
+              }
+
+              // ---- fonctions publiques
+
+              /** Parcourt le fichier : bornes de l'audio, paramètres et plage des global_gain. */
+              public static Resume analyser(File fich) throws IOException {
+                  RandomAccessFile f = new RandomAccessFile(fich, "r");
+                  try {
+                      Marche m = new Marche(f);
+                      Resume r = new Resume();
+                      Trame t;
+                      long fin = 0;
+                      byte[] side = new byte[48];
+                      while ((t = m.suivante()) != null) {
+                          fin = t.pos + t.len;
+                          if (t.info) {
+                              r.debut = fin;
+                              continue;
+                          }
+                          if (r.nTrames == 0) {
+                              if (r.debut == 0) r.debut = t.pos;
+                              r.version = t.version;
+                              r.sr = t.sr;
+                              r.nch = t.nch;
+                          }
+                          r.nTrames++;
+                          r.echantillons += t.samples();
+                          int n = t.sideDebut() + t.sideLen;
+                          f.seek(t.pos);
+                          f.readFully(side, 0, n);
+                          for (int g = 0; g < granules(t); g++) {
+                              for (int c = 0; c < t.nch; c++) {
+                                  int gg = getBits(side, t.sideDebut() * 8 + posGain(t, g, c), 8);
+                                  if (gg < r.minGG) r.minGG = gg;
+                                  if (gg > r.maxGG) r.maxGG = gg;
+                              }
+                          }
+                      }
+                      r.fin = fin;
+                      if (r.nTrames == 0) throw new IOException("Aucune trame MP3 trouvée");
+                      return r;
+                  } finally {
+                      f.close();
+                  }
+              }
+
+              /** Ajoute « pas » × 1,5 dB à toutes les trames, directement dans le fichier. Retourne le pas réellement appliqué. */
+              public static int appliquerGain(File fich, int pas, Prog cb) throws IOException {
+                  Resume r = analyser(fich);
+                  int p = Math.min(pas, 255 - r.maxGG);
+                  p = Math.max(p, -r.minGG);
+                  if (p == 0) return 0;
+                  RandomAccessFile f = new RandomAccessFile(fich, "rw");
+                  try {
+                      Marche m = new Marche(f);
+                      Trame t;
+                      byte[] side = new byte[48];
+                      long total = Math.max(1, r.fin);
+                      int dernier = -1;
+                      while ((t = m.suivante()) != null) {
+                          if (t.info) continue;
+                          int n = t.sideDebut() + t.sideLen;
+                          f.seek(t.pos);
+                          f.readFully(side, 0, n);
+                          for (int g = 0; g < granules(t); g++) {
+                              for (int c = 0; c < t.nch; c++) {
+                                  int o = t.sideDebut() * 8 + posGain(t, g, c);
+                                  int gg = getBits(side, o, 8) + p;
+                                  setBits(side, o, 8, Math.max(0, Math.min(255, gg)));
+                              }
+                          }
+                          if (t.crc) {
+                              byte[] d = new byte[2 + t.sideLen];
+                              d[0] = side[2];
+                              d[1] = side[3];
+                              System.arraycopy(side, t.sideDebut(), d, 2, t.sideLen);
+                              int c = crc16(d, d.length);
+                              side[4] = (byte) (c >> 8);
+                              side[5] = (byte) c;
+                          }
+                          f.seek(t.pos);
+                          f.write(side, 0, n);
+                          int pc = (int) (100L * (t.pos + t.len) / total);
+                          if (cb != null && pc != dernier) {
+                              dernier = pc;
+                              cb.pct(pc);
+                              if (cb.annule()) break;
+                          }
+                      }
+                  } finally {
+                      f.close();
+                  }
+                  return p;
+              }
+
+              /** Colle bout à bout les trames audio de plusieurs MP3 (sans perte). */
+              public static void fusionner(List<File> entrees, File sortie, Prog cb) throws IOException {
+                  Resume[] rs = new Resume[entrees.size()];
+                  long total = 0;
+                  for (int i = 0; i < rs.length; i++) {
+                      rs[i] = analyser(entrees.get(i));
+                      if (i > 0 && (rs[i].version != rs[0].version || rs[i].sr != rs[0].sr || rs[i].nch != rs[0].nch)) {
+                          throw new IOException("Formats différents : " + entrees.get(i).getName()
+                              + " n'a pas la même fréquence ou le même nombre de canaux que " + entrees.get(0).getName());
+                      }
+                      total += rs[i].fin - rs[i].debut;
+                  }
+                  FileOutputStream out = new FileOutputStream(sortie);
+                  try {
+                      byte[] buf = new byte[65536];
+                      long fait = 0;
+                      int dernier = -1;
+                      for (int i = 0; i < rs.length; i++) {
+                          FileInputStream in = new FileInputStream(entrees.get(i));
+                          try {
+                              long ign = in.skip(rs[i].debut);
+                              while (ign < rs[i].debut) {
+                                  long s = in.skip(rs[i].debut - ign);
+                                  if (s <= 0) break;
+                                  ign += s;
+                              }
+                              long reste = rs[i].fin - rs[i].debut;
+                              while (reste > 0) {
+                                  int n = in.read(buf, 0, (int) Math.min(buf.length, reste));
+                                  if (n <= 0) break;
+                                  out.write(buf, 0, n);
+                                  reste -= n;
+                                  fait += n;
+                                  int pc = (int) (100L * fait / Math.max(1, total));
+                                  if (cb != null && pc != dernier) {
+                                      dernier = pc;
+                                      cb.pct(pc);
+                                      if (cb.annule()) throw new IOException("Annulé");
+                                  }
+                              }
+                          } finally {
+                              in.close();
+                          }
+                      }
+                  } finally {
+                      out.close();
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/ReplayGain.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          /** Analyse de volume ReplayGain (méthode utilisée par mp3gain, référence 89 dB). */
+          public class ReplayGain {
+              private static final double[] YULE_44 = {
+                  0.05418656406430, -3.47845948550071, -0.02911007808948, 6.36317777566148, -0.00848709379851, -8.54751527471874,
+                  -0.00851165645469, 9.47693607801280, -0.00834990904936, -8.81498681370155, 0.02245293253339, 6.85401540936998,
+                  -0.02596338512915, -4.39470996079559, 0.01624864962975, 2.19611684890774, -0.00240879051584, -0.75104302451432,
+                  0.00674613682247, 0.13149317958808, -0.00187763777362};
+              private static final double[] YULE_48 = {
+                  0.03857599435200, -3.84664617118067, -0.02160367184185, 7.81501653005538, -0.00123395316851, -11.34170355132042,
+                  -0.00009291677959, 13.05504219327545, -0.01655260341619, -12.28759895145294, 0.02161526843274, 9.48293806319790,
+                  -0.02074045215285, -5.87257861775999, 0.00594298065125, 2.75465861874613, 0.00306428023191, -0.86984376593551,
+                  0.00012025322027, 0.13919314567432, 0.00288463683916};
+              private static final double[] BUT_44 = {0.98500175787242, -1.96977855582618, -1.97000351574484, 0.97022847566350, 0.98500175787242};
+              private static final double[] BUT_48 = {0.98621192462708, -1.97223372919527, -1.97242384925416, 0.97261396931306, 0.98621192462708};
+
+              private static final int STEPS_PAR_DB = 100;
+              private static final int STEPS = 120 * STEPS_PAR_DB;
+              private static final double PINK_REF = 64.82;
+
+              private final int canaux;
+              private final double entree, sortie;      // fréquences d'entrée et d'analyse
+              private final double[] yule, but;
+              private final int fenetre;
+              private final int[] hist = new int[STEPS];
+
+              // résampleur par interpolation sinc fenêtrée (seulement si la fréquence n'est ni 44100 ni 48000)
+              private final boolean resample;
+              private static final int K = 12;
+              private int hausse, baisse;          // rapport sortie/entrée sous forme de fraction irréductible
+              private double[][] tables;           // [phase][2K] poids
+              private double[] bufG, bufD;
+              private int nBuf = 0;                // nombre de valeurs dans le tampon
+              private long absDebut = -2L * K;     // indice absolu du premier élément du tampon
+              private long k = 0;                  // indice de l'échantillon de sortie
+
+              // filtres : historique entrée / sortie pour 2 canaux
+              private final double[][] yx = new double[2][11], yy = new double[2][11];
+              private final double[][] bx = new double[2][3], by = new double[2][3];
+
+              private double sumG = 0, sumD = 0;
+              private int dansFenetre = 0;
+              private int crete = 0;
+
+              public ReplayGain(int frequence, int canaux) {
+                  this.canaux = Math.max(1, canaux);
+                  this.entree = frequence;
+                  double cible;
+                  if (frequence == 44100 || frequence == 22050 || frequence == 11025) cible = 44100;
+                  else cible = 48000;
+                  this.sortie = cible;
+                  this.resample = frequence != 44100 && frequence != 48000;
+                  if (resample) {
+                      int g = pgcd((int) cible, frequence);
+                      hausse = (int) cible / g;
+                      baisse = frequence / g;
+                      tables = new double[hausse][2 * K];
+                      for (int p = 0; p < hausse; p++) {
+                          for (int j = 0; j < 2 * K; j++) {
+                              double u = (j - K + 1) - (double) p / hausse;   // position relative de l'échantillon j
+                              double sinc = Math.abs(u) < 1e-12 ? 1.0 : Math.sin(Math.PI * u) / (Math.PI * u);
+                              double w = Math.abs(u) >= K ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * u / K);
+                              tables[p][j] = sinc * w;
+                          }
+                      }
+                      bufG = new double[8192];
+                      bufD = new double[8192];
+                      nBuf = 2 * K;
+                  }
+                  this.yule = cible == 44100 ? YULE_44 : YULE_48;
+                  this.but = cible == 44100 ? BUT_44 : BUT_48;
+                  this.fenetre = (int) Math.ceil(cible * 0.05);
+              }
+
+              private static int pgcd(int a, int b) { return b == 0 ? a : pgcd(b, a % b); }
+
+              /** Ajoute des échantillons 16 bits entrelacés (n valeurs au total). */
+              public void ajouter(short[] pcm, int n) {
+                  int i = 0;
+                  while (i + canaux <= n) {
+                      double g = pcm[i], d = canaux > 1 ? pcm[i + 1] : g;
+                      int a = Math.abs(pcm[i]);
+                      if (a > crete) crete = a;
+                      if (canaux > 1) {
+                          a = Math.abs(pcm[i + 1]);
+                          if (a > crete) crete = a;
+                      }
+                      i += canaux;
+                      if (!resample) {
+                          traiter(g, d);
+                      } else {
+                          if (nBuf >= bufG.length) {
+                              bufG = java.util.Arrays.copyOf(bufG, bufG.length * 2);
+                              bufD = java.util.Arrays.copyOf(bufD, bufD.length * 2);
+                          }
+                          bufG[nBuf] = g;
+                          bufD[nBuf] = d;
+                          nBuf++;
+                          sortirEchantillons();
+                      }
+                  }
+              }
+
+              private void sortirEchantillons() {
+                  while (true) {
+                      long pos = k * baisse;
+                      long base = pos / hausse;
+                      int p = (int) (pos % hausse);
+                      long dernier = absDebut + nBuf - 1;      // dernier indice absolu disponible
+                      if (base + K > dernier) break;
+                      int i0 = (int) (base - K + 1 - absDebut);
+                      double[] h = tables[p];
+                      double sg = 0, sd = 0;
+                      for (int j = 0; j < 2 * K; j++) {
+                          sg += bufG[i0 + j] * h[j];
+                          sd += bufD[i0 + j] * h[j];
+                      }
+                      traiter(sg, sd);
+                      k++;
+                  }
+                  // compactage du tampon
+                  long garder = (k * baisse) / hausse - K;       // plus petit indice encore utile
+                  int enlever = (int) (garder - absDebut);
+                  if (enlever > 4096) {
+                      System.arraycopy(bufG, enlever, bufG, 0, nBuf - enlever);
+                      System.arraycopy(bufD, enlever, bufD, 0, nBuf - enlever);
+                      nBuf -= enlever;
+                      absDebut += enlever;
+                  }
+              }
+
+              private double yuleFiltre(double[] x, double[] y, double in) {
+                  // décale les historiques
+                  for (int k = 10; k > 0; k--) {
+                      x[k] = x[k - 1];
+                      y[k] = y[k - 1];
+                  }
+                  x[0] = in;
+                  double s = 1e-10 + x[0] * yule[0];
+                  for (int k = 1; k <= 10; k++) s += x[k] * yule[2 * k] - y[k] * yule[2 * k - 1];
+                  y[0] = s;
+                  return s;
+              }
+
+              private double butFiltre(double[] x, double[] y, double in) {
+                  x[2] = x[1];
+                  x[1] = x[0];
+                  x[0] = in;
+                  y[2] = y[1];
+                  y[1] = y[0];
+                  double s = x[0] * but[0] - y[1] * but[1] + x[1] * but[2] - y[2] * but[3] + x[2] * but[4];
+                  y[0] = s;
+                  return s;
+              }
+
+              private void traiter(double g, double d) {
+                  double fg = butFiltre(bx[0], by[0], yuleFiltre(yx[0], yy[0], g));
+                  double fd = butFiltre(bx[1], by[1], yuleFiltre(yx[1], yy[1], d));
+                  sumG += fg * fg;
+                  sumD += fd * fd;
+                  if (++dansFenetre >= fenetre) {
+                      double v = STEPS_PAR_DB * 10.0 * Math.log10((sumG + sumD) / fenetre * 0.5 + 1e-37);
+                      int iv = (int) v;
+                      if (iv < 0) iv = 0;
+                      if (iv >= STEPS) iv = STEPS - 1;
+                      hist[iv]++;
+                      sumG = 0;
+                      sumD = 0;
+                      dansFenetre = 0;
+                  }
+              }
+
+              /** Gain à appliquer (en dB) pour atteindre 89 dB ; NaN s'il n'y a pas assez de son. */
+              public double gain() {
+                  long elems = 0;
+                  for (int v : hist) elems += v;
+                  if (elems == 0) return Double.NaN;
+                  long haut = (long) Math.ceil(elems * (1.0 - 0.95));
+                  int i = STEPS;
+                  while (i-- > 0) {
+                      haut -= hist[i];
+                      if (haut <= 0) break;
+                  }
+                  return PINK_REF - (double) i / STEPS_PAR_DB;
+              }
+
+              public int crete() { return crete; }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/Travail.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import java.io.File;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          /** État partagé et exécution des traitements (un fichier après l'autre). */
+          public class Travail {
+
+              public interface Ecoute {
+                  void progression(String texte, int pct);
+              }
+
+              static class Ligne {
+                  String chemin, nom, etat = "attente", msg = "";
+                  int pct = 0;
+              }
+
+              private static final Object V = new Object();
+              private static List<Ligne> lignes = new ArrayList<Ligne>();
+              private static String type = "";
+              private static int global = 0;
+              private static boolean actif = false, termine = false;
+              private static String resume = "";
+              public static volatile Ecoute ecoute;
+              private static Thread fil;
+
+              /** Prépare un traitement ; retourne null si tout va bien, sinon un message d'erreur. */
+              public static String preparer(String t, List<String> chemins) {
+                  synchronized (V) {
+                      if (actif) return "Un traitement est déjà en cours";
+                      if (chemins.isEmpty()) return "Aucun fichier";
+                      lignes = new ArrayList<Ligne>();
+                      for (String c : chemins) {
+                          Ligne l = new Ligne();
+                          l.chemin = c;
+                          l.nom = new File(c).getName();
+                          lignes.add(l);
+                      }
+                      type = t;
+                      global = 0;
+                      termine = false;
+                      resume = "";
+                      actif = true;
+                      return null;
+                  }
+              }
+
+              /** Annule une préparation si le service n'a pas pu démarrer. */
+              public static void abandonner() {
+                  synchronized (V) {
+                      actif = false;
+                      termine = false;
+                      lignes = new ArrayList<Ligne>();
+                  }
+              }
+
+              /** Lance le fil de travail (appelé par le service). */
+              public static void lancer() {
+                  synchronized (V) {
+                      if (fil != null && fil.isAlive()) return;
+                      fil = new Thread(new Runnable() {
+                          @Override
+                          public void run() {
+                              try {
+                                  if (type.equals("normalisation")) normaliser();
+                                  else if (type.equals("fusion")) fusionner();
+                                  else erreurTout("Fonction pas encore disponible");
+                              } catch (Throwable e) {
+                                  erreurTout("Erreur : " + e.getMessage());
+                              }
+                              synchronized (V) {
+                                  actif = false;
+                                  termine = true;
+                                  global = 100;
+                              }
+                              notifier("Terminé", 100);
+                              Ecoute e = ecoute;
+                              if (e != null) e.progression("fini", 100);
+                          }
+                      });
+                      fil.start();
+                  }
+              }
+
+              public static boolean enCours() {
+                  synchronized (V) { return actif; }
+              }
+
+              /** Remet à zéro ; les fichiers en erreur restent dans la liste. */
+              public static String acquitter() {
+                  synchronized (V) {
+                      if (actif) return etat();
+                      List<Ligne> reste = new ArrayList<Ligne>();
+                      for (Ligne l : lignes) {
+                          if (l.etat.equals("erreur")) {
+                              l.pct = 0;
+                              reste.add(l);
+                          }
+                      }
+                      lignes = reste;
+                      termine = false;
+                      global = 0;
+                      resume = "";
+                      return etat();
+                  }
+              }
+
+              private static String q(String s) {
+                  StringBuilder b = new StringBuilder("\"");
+                  for (int i = 0; i < s.length(); i++) {
+                      char c = s.charAt(i);
+                      if (c == '"' || c == '\\') b.append('\\').append(c);
+                      else if (c < 32) b.append(' ');
+                      else b.append(c);
+                  }
+                  return b.append('"').toString();
+              }
+
+              public static String etat() {
+                  synchronized (V) {
+                      StringBuilder b = new StringBuilder();
+                      b.append("{\"actif\":").append(actif).append(",\"termine\":").append(termine)
+                          .append(",\"type\":").append(q(type)).append(",\"global\":").append(global)
+                          .append(",\"resume\":").append(q(resume)).append(",\"fichiers\":[");
+                      for (int i = 0; i < lignes.size(); i++) {
+                          Ligne l = lignes.get(i);
+                          if (i > 0) b.append(',');
+                          b.append("{\"chemin\":").append(q(l.chemin)).append(",\"nom\":").append(q(l.nom))
+                              .append(",\"pct\":").append(l.pct).append(",\"etat\":").append(q(l.etat))
+                              .append(",\"msg\":").append(q(l.msg)).append('}');
+                      }
+                      return b.append("]}").toString();
+                  }
+              }
+
+              private static void notifier(String texte, int pct) {
+                  Ecoute e = ecoute;
+                  if (e != null) e.progression(texte, pct);
+              }
+
+              private static void erreurTout(String msg) {
+                  synchronized (V) {
+                      for (Ligne l : lignes) {
+                          if (!l.etat.equals("ok")) {
+                              l.etat = "erreur";
+                              l.msg = msg;
+                          }
+                      }
+                  }
+              }
+
+              private static void majGlobal(int i, int pct) {
+                  synchronized (V) {
+                      int n = lignes.size();
+                      global = (int) Math.min(100, (100L * i + pct) / n);
+                  }
+                  notifier(lignes.get(i).nom, global);
+              }
+
+              // ---- normalisation
+
+              private static void normaliser() {
+                  int n = lignes.size();
+                  for (int i = 0; i < n; i++) {
+                      final int idx = i;
+                      final Ligne l = lignes.get(i);
+                      synchronized (V) { l.etat = "encours"; l.pct = 0; }
+                      majGlobal(i, 0);
+                      try {
+                          File f = new File(l.chemin);
+                          if (!f.isFile()) throw new Exception("Fichier introuvable");
+                          Decodeur.Mesure m = Decodeur.mesurer(f, new Mp3.Prog() {
+                              public void pct(int p) {
+                                  synchronized (V) { l.pct = p * 90 / 100; }
+                                  majGlobal(idx, l.pct);
+                              }
+                              public boolean annule() { return false; }
+                          });
+                          if (Double.isNaN(m.gain)) throw new Exception("Pas assez de son pour mesurer le volume");
+                          int pas = (int) Math.floor(m.gain / 1.50515 + 0.5);
+                          int fait = 0;
+                          if (pas != 0) {
+                              fait = Mp3.appliquerGain(f, pas, new Mp3.Prog() {
+                                  public void pct(int p) {
+                                      synchronized (V) { l.pct = 90 + p / 10; }
+                                      majGlobal(idx, l.pct);
+                                  }
+                                  public boolean annule() { return false; }
+                              });
+                          }
+                          String txt;
+                          if (fait == 0) txt = "Déjà au bon volume";
+                          else txt = String.format(java.util.Locale.FRANCE, "%+.1f dB", fait * 1.50515);
+                          double facteur = Math.pow(10, fait * 1.50515 / 20.0);
+                          if (m.crete * facteur > 32767) txt += " (attention : le son risque de saturer)";
+                          synchronized (V) { l.etat = "ok"; l.pct = 100; l.msg = txt; }
+                      } catch (Throwable e) {
+                          synchronized (V) { l.etat = "erreur"; l.msg = String.valueOf(e.getMessage()); }
+                      }
+                      majGlobal(i, 100);
+                  }
+              }
+
+              // ---- fusion
+
+              static File nomLibre(File dir, String base, String ext) {
+                  File f = new File(dir, base + "." + ext);
+                  int k = 1;
+                  while (f.exists()) {
+                      f = new File(dir, base + "_" + k + "." + ext);
+                      k++;
+                  }
+                  return f;
+              }
+
+              private static void fusionner() throws Exception {
+                  final int n = lignes.size();
+                  if (n < 2) throw new Exception("Il faut au moins deux fichiers");
+                  final List<File> fichiers = new ArrayList<File>();
+                  final long[] cum = new long[n + 1];
+                  for (int i = 0; i < n; i++) {
+                      File f = new File(lignes.get(i).chemin);
+                      if (!f.isFile()) throw new Exception("Fichier introuvable : " + f.getName());
+                      fichiers.add(f);
+                      cum[i + 1] = cum[i] + Math.max(1, f.length());
+                  }
+                  File dir = fichiers.get(0).getParentFile();
+                  File sortie = nomLibre(dir, "Fusion", "mp3");
+                  synchronized (V) { for (Ligne l : lignes) l.etat = "encours"; }
+                  try {
+                      Mp3.fusionner(fichiers, sortie, new Mp3.Prog() {
+                          public void pct(int p) {
+                              long pos = cum[n] * p / 100;
+                              synchronized (V) {
+                                  for (int i = 0; i < n; i++) {
+                                      Ligne l = lignes.get(i);
+                                      if (pos >= cum[i + 1]) { l.pct = 100; l.etat = "ok"; }
+                                      else if (pos <= cum[i]) l.pct = 0;
+                                      else l.pct = (int) (100 * (pos - cum[i]) / (cum[i + 1] - cum[i]));
+                                  }
+                                  global = p;
+                              }
+                              notifier("Fusion", p);
+                          }
+                          public boolean annule() { return false; }
+                      });
+                      synchronized (V) {
+                          for (Ligne l : lignes) { l.pct = 100; l.etat = "ok"; }
+                          resume = "Fichier créé : " + sortie.getName();
+                      }
+                  } catch (Throwable e) {
+                      sortie.delete();
+                      throw new Exception(e.getMessage());
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/fr/vanessa/outilaudio/TravailService.java <<'EOF'
+          package fr.vanessa.outilaudio;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          /** Service au premier plan : le traitement continue écran éteint. */
+          public class TravailService extends Service {
+              private static final String CANAL = "travail";
+              private PowerManager.WakeLock verrou;
+              private NotificationManager nm;
+
+              @Override
+              public IBinder onBind(Intent i) {
+                  return null;
+              }
+
+              private Notification notif(String texte, int pct) {
+                  Notification.Builder b = new Notification.Builder(this, CANAL);
+                  b.setSmallIcon(android.R.drawable.stat_notify_sync);
+                  b.setContentTitle("Outil audio");
+                  b.setContentText(texte + " — " + pct + " %");
+                  b.setOngoing(true);
+                  b.setOnlyAlertOnce(true);
+                  b.setProgress(100, pct, false);
+                  return b.build();
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                  NotificationChannel c = new NotificationChannel(CANAL, "Traitement audio", NotificationManager.IMPORTANCE_LOW);
+                  nm.createNotificationChannel(c);
+                  Notification n = notif("Démarrage", 0);
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                  else startForeground(1, n);
+                  PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                  if (verrou == null) {
+                      verrou = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "outilaudio:travail");
+                      verrou.acquire(6 * 60 * 60 * 1000L);
+                  }
+                  Travail.ecoute = new Travail.Ecoute() {
+                      @Override
+                      public void progression(String texte, int pct) {
+                          if (texte.equals("fini")) {
+                              stopForeground(true);
+                              if (verrou != null && verrou.isHeld()) verrou.release();
+                              verrou = null;
+                              stopSelf();
+                          } else {
+                              nm.notify(1, notif(texte, pct));
+                          }
+                      }
+                  };
+                  Travail.lancer();
+                  return START_NOT_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (verrou != null && verrou.isHeld()) verrou.release();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Compiler l'application
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Publier OutilAudio.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk OutilAudio.apk
+          gh release create "v${{ github.run_number }}" OutilAudio.apk \
+            --title "Outil audio (version ${{ github.run_number }})" \
+            --notes "Fichier à installer : OutilAudio.apk"
