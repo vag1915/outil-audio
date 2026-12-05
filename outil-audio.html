@@ -9,71 +9,72 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
-body { margin: 0; background: var(--noir); color: var(--blanc); font: 700 22px/1.4 Arial, Helvetica, sans-serif;
+body { margin: 0; background: var(--noir); color: var(--blanc); font: 700 18px/1.35 Arial, Helvetica, sans-serif;
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-top: max(12px, env(safe-area-inset-top, 0px)); padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
-button { font: inherit; color: var(--blanc); background: var(--noir); border: 3px solid var(--ligne); border-radius: 14px; padding: 12px 18px; min-height: 64px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button { font: inherit; color: var(--blanc); background: var(--noir); border: 3px solid var(--ligne); border-radius: 14px; padding: 8px 14px; min-height: 50px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:active { background: var(--blanc); color: var(--noir); }
 button:disabled { opacity: 0.4; }
 button:focus-visible, input:focus-visible, h1:focus-visible { outline: 6px solid var(--focus); outline-offset: 3px; }
-h1 { font-size: 30px; margin: 0; }
+h1 { font-size: 26px; margin: 0; }
 h1:focus { outline: none; }
 .page { height: 100%; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .entete { display: flex; align-items: center; gap: 14px; }
 .entete h1 { flex: 1; text-align: left; }
-.retour { min-width: 120px; }
-.menu { display: flex; flex-direction: column; gap: 18px; margin-top: 8px; }
-.menu button { min-height: 92px; font-size: 28px; }
+.retour { min-width: 96px; }
+.menu { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.menu button { min-height: 72px; font-size: 24px; }
 .rang { display: flex; gap: 12px; }
-.rang button { flex: 1; }
-.liste { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
-.liste li { border: 2px solid var(--ligne); border-radius: 12px; padding: 10px 14px; overflow-wrap: anywhere; }
-.liste .msg { display: block; font-weight: 400; font-size: 18px; margin-top: 4px; }
+.rang button { flex: 1; max-width: 240px; }
+.liste { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.liste li { border: 2px solid var(--ligne); border-radius: 12px; padding: 7px 12px; overflow-wrap: anywhere; }
+.liste .msg { display: block; font-weight: 400; font-size: 15px; margin-top: 4px; }
 .vide { font-weight: 400; color: var(--gris); padding: 8px 2px; }
-.barre { position: relative; height: 34px; border: 2px solid var(--blanc); border-radius: 8px; overflow: hidden; margin-top: 8px; }
+.barre { position: relative; height: 28px; border: 2px solid var(--blanc); border-radius: 8px; overflow: hidden; margin-top: 8px; }
 .barre > div { height: 100%; width: 0; background: var(--blanc); }
-.barre > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; mix-blend-mode: difference; color: #fff; }
+.barre > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; mix-blend-mode: difference; color: #fff; }
 .global { padding-top: 4px; }
-.global .barre { height: 44px; margin-top: 4px; }
-.etiquette { font-size: 18px; font-weight: 400; }
-.info { font-weight: 400; font-size: 20px; }
-.chemin { font-weight: 400; font-size: 18px; color: var(--gris); overflow-wrap: anywhere; }
-.nav-liste { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.global .barre { height: 36px; margin-top: 4px; }
+.etiquette { font-size: 15px; font-weight: 400; }
+.info { font-weight: 400; font-size: 16px; margin: 0; }
+.chemin { font-weight: 400; font-size: 15px; color: var(--gris); overflow-wrap: anywhere; }
+.nav-liste { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .nav-liste button { text-align: left; display: flex; align-items: center; gap: 12px; }
-.nav-liste svg { width: 30px; height: 30px; flex: none; }
-.fichier { display: flex; align-items: center; gap: 14px; border: 2px solid var(--ligne); border-radius: 12px; padding: 12px 14px; min-height: 64px; }
-.fichier input { width: 34px; height: 34px; flex: none; accent-color: #fff; }
+.nav-liste svg { width: 24px; height: 24px; flex: none; }
+.fichier { display: flex; align-items: center; gap: 14px; border: 2px solid var(--ligne); border-radius: 12px; padding: 7px 12px; min-height: 50px; }
+.fichier input { width: 28px; height: 28px; flex: none; accent-color: #fff; }
 .fichier .nom { flex: 1; overflow-wrap: anywhere; }
-.fichier small { font-weight: 400; font-size: 17px; color: var(--gris); white-space: nowrap; }
+.fichier small { font-weight: 400; font-size: 14px; color: var(--gris); white-space: nowrap; }
 .bas { display: flex; gap: 12px; padding-top: 4px; }
 .bas button { flex: 1; }
 .perm { border: 3px solid var(--focus); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .perm p { margin: 0; font-weight: 400; }
 .m-liste li { display: flex; flex-direction: column; gap: 8px; }
 .m-liste .nom { overflow-wrap: anywhere; }
-.m-liste .temps { font-weight: 400; font-size: 18px; color: var(--gris); }
-.icones { display: flex; gap: 8px; }
-.icones button { flex: 1; min-width: 0; padding: 8px 4px; min-height: 64px; display: flex; align-items: center; justify-content: center; }
+.m-liste .temps { font-weight: 400; font-size: 15px; color: var(--gris); }
+.barre:focus { outline: 4px solid var(--focus); outline-offset: 3px; }
+#b-parcourir-m, #b-chrono-page { align-self: flex-start; min-width: 180px; }
+.icones { display: flex; gap: 6px; }
+.icones button { flex: 0 1 60px; min-width: 0; padding: 4px; min-height: 46px; display: flex; align-items: center; justify-content: center; }
 .icones button.actif { background: var(--blanc); }
 .icones button.actif svg * { fill: #000; stroke: #000; }
-.icones svg { width: 30px; height: 30px; }
-.chrono { border-top: 3px solid var(--ligne); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; flex: none; max-height: 40%; min-height: 0; }
-.chrono h2 { font-size: 22px; margin: 0; flex: 1; }
+.icones svg { width: 24px; height: 24px; }
+.chrono { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
 .chrono-tete { display: flex; align-items: center; gap: 12px; }
-.chrono-tete .temps { font-weight: 400; font-size: 18px; color: var(--gris); }
-.chrono-tete button { min-width: 84px; min-height: 60px; padding: 4px; display: flex; align-items: center; justify-content: center; }
+.chrono-tete .temps { font-weight: 400; font-size: 15px; color: var(--gris); flex: 1; }
+.chrono-tete button { min-width: 72px; min-height: 46px; padding: 4px; display: flex; align-items: center; justify-content: center; }
 .chrono-tete button.actif { background: var(--blanc); }
-.chrono-tete svg { width: 30px; height: 30px; }
-.chrono ol { margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
-.chrono li { display: flex; align-items: center; gap: 8px; border: 2px solid var(--ligne); border-radius: 12px; padding: 4px 8px; }
-.chrono li .nom { flex: 1; overflow-wrap: anywhere; font-size: 18px; }
-.chrono li button { min-height: 52px; min-width: 52px; padding: 4px; display: flex; align-items: center; justify-content: center; }
-.chrono li svg { width: 26px; height: 26px; }
-.chrono > button { min-height: 72px; }
+.chrono-tete svg { width: 24px; height: 24px; }
+.chrono ol { margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 40px; flex: 1; }
+.chrono li { display: flex; align-items: center; gap: 6px; border: 2px solid var(--ligne); border-radius: 12px; padding: 3px 8px; }
+.chrono li .nom { flex: 1; overflow-wrap: anywhere; font-size: 16px; }
+.chrono li button { min-height: 42px; min-width: 42px; padding: 4px; display: flex; align-items: center; justify-content: center; }
+.chrono li svg { width: 22px; height: 22px; }
+.chrono > button { min-height: 50px; align-self: flex-start; min-width: 180px; }
 #termine { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; z-index: 10; padding: 24px; text-align: center; }
 #termine h2 { font-size: clamp(52px, 15vw, 120px); margin: 0; }
-#termine p { margin: 0; font-weight: 400; font-size: 24px; max-width: 30em; overflow-wrap: anywhere; }
-#termine button { min-width: 200px; min-height: 84px; font-size: 32px; }
+#termine p { margin: 0; font-weight: 400; font-size: 20px; max-width: 30em; overflow-wrap: anywhere; }
+#termine button { min-width: 160px; min-height: 64px; font-size: 26px; }
 </style>
 </head>
 <body>
@@ -109,7 +110,7 @@ h1:focus { outline: none; }
     <ul class="liste" id="liste" aria-label="Fichiers sélectionnés"></ul>
     <div class="global" id="global" hidden>
       <div class="etiquette">Progression globale</div>
-      <div class="barre" role="progressbar" aria-label="Progression globale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="g-barre"></div><span id="g-pct">0 %</span></div>
+      <div class="barre" tabindex="-1" role="progressbar" aria-label="Progression globale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="g-barre"></div><span id="g-pct">0 %</span></div>
     </div>
   </div>
 </main>
@@ -124,20 +125,28 @@ h1:focus { outline: none; }
     <button type="button" id="b-parcourir-m">Parcourir</button>
     <p class="info" id="m-statut" role="status"></p>
     <ul class="liste m-liste" id="m-liste" aria-label="Fichiers à monter"></ul>
-    <section class="chrono" aria-label="Chronologie">
-      <div class="chrono-tete">
-        <h2>Chronologie</h2>
-        <span class="temps" id="m-chrono-temps"></span>
-        <button type="button" id="b-lire-chrono" aria-label="Lire la chronologie"></button>
-      </div>
-      <ol id="m-chrono" aria-label="Fichiers de la chronologie"></ol>
-      <button type="button" id="b-valider-m">Valider</button>
-    </section>
+    <button type="button" id="b-chrono-page">Chronologie</button>
   </div>
   <div class="global" id="m-progres" hidden>
     <div class="etiquette">Montage en cours</div>
-    <div class="barre" role="progressbar" aria-label="Progression du montage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="m-barre"></div><span id="m-pct">0 %</span></div>
+    <div class="barre" tabindex="-1" role="progressbar" aria-label="Progression globale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="m-barre"></div><span id="m-pct">0 %</span></div>
   </div>
+</main>
+
+<!-- PAGE CHRONOLOGIE -->
+<main class="page" id="p-chrono" hidden>
+  <div class="entete">
+    <button type="button" class="retour" id="b-retour-c">Retour</button>
+    <h1 id="t-chrono" tabindex="-1">Chronologie</h1>
+  </div>
+  <section class="chrono" aria-label="Chronologie">
+    <div class="chrono-tete">
+      <span class="temps" id="m-chrono-temps" aria-hidden="true"></span>
+      <button type="button" id="b-lire-chrono" aria-label="Lecture ou arrêt de la chronologie"></button>
+    </div>
+    <ol id="m-chrono" aria-label="Fichiers de la chronologie"></ol>
+    <button type="button" id="b-valider-m">Valider</button>
+  </section>
 </main>
 
 <!-- NAVIGATEUR DE FICHIERS -->
@@ -198,14 +207,17 @@ h1:focus { outline: none; }
   function perm() { return AND ? AND.permission() : true; }
 
   function montrer(v, focus) {
+    var avant = vue;
     vue = v;
+    if (avant !== v && (v === 'montage' || v === 'chrono') && (avant === 'montage' || avant === 'chrono') && AND && AND.arreterLecture) { try { AND.arreterLecture(); } catch (x) { /* rien */ } }
+    $('p-chrono').hidden = v !== 'chrono';
     $('p-accueil').hidden = v !== 'accueil';
     $('p-outil').hidden = v !== 'outil';
     $('p-nav').hidden = v !== 'nav';
     $('p-montage').hidden = v !== 'montage';
     if (AND && AND.modeMontage) { try { AND.modeMontage(v === 'montage'); } catch (x) { /* rien */ } }
-    gererSondeMontage(v === 'montage');
-    var t = v === 'accueil' ? $('t-accueil') : v === 'outil' ? $('t-outil') : v === 'montage' ? $('t-montage') : $('t-nav');
+    gererSondeMontage(v === 'montage' || v === 'chrono');
+    var t = v === 'accueil' ? $('t-accueil') : v === 'outil' ? $('t-outil') : v === 'montage' ? $('t-montage') : v === 'chrono' ? $('t-chrono') : $('t-nav');
     if (focus !== false) t.focus();
     window.scrollTo(0, 0);
   }
@@ -316,11 +328,27 @@ h1:focus { outline: none; }
     var r = AND ? AND.lancer(o.type, JSON.stringify(l.map(function (f) { return f.chemin; }))) : 'Pas de pont Android';
     if (r !== 'ok') { $('statut').textContent = r; return; }
     lignesRendues = '';
+    nouveauTravail();
     sonder();
     demarrerSonde();
   });
 
   // ---------- suivi du traitement
+  var dernierDix = -1, focusFait = false;
+  function annoncer(t) {
+    if (AND && AND.annoncer) { try { AND.annoncer(t); } catch (x) { /* rien */ } }
+  }
+  function nouveauTravail() { dernierDix = -1; focusFait = false; }
+  function suiviVocal(e) {
+    if (!e.actif) { nouveauTravail(); return; }
+    if (!focusFait) {
+      var cible = (e.type === 'montage' ? $('m-progres') : $('global')).querySelector('.barre');
+      if (cible.offsetParent !== null) { cible.focus(); focusFait = true; }
+    }
+    var dix = Math.floor(e.global / 10);
+    if (dix > 0 && dix > dernierDix && dix < 10) annoncer(dix * 10 + ' pour cent');
+    if (dix > dernierDix) dernierDix = dix;
+  }
   function sonder() {
     if (!AND) return;
     var e;
@@ -338,6 +366,7 @@ h1:focus { outline: none; }
       }
     }
     if (courant) rendre();
+    suiviVocal(e);
     if (e.termine && !e.actif) {
       arreterSonde();
       afficherTermine(e);
@@ -522,6 +551,7 @@ h1:focus { outline: none; }
   window.__retour = function () {
     if ($('termine').hidden === false) return true;
     if (vue === 'nav') { $('b-retour-nav').click(); return true; }
+    if (vue === 'chrono') { $('b-retour-c').click(); return true; }
     if (vue === 'montage') { $('b-retour-m').click(); return true; }
     if (vue === 'outil') { $('b-retour-outil').click(); return true; }
     return false;
@@ -529,7 +559,12 @@ h1:focus { outline: none; }
 
 
   // ---------- montage
-  function rendre() { if (courant === 'montage') rendreMontage(); else rendreListe(); }
+  function rendre() {
+    if (courant === 'montage') {
+      if (vue === 'chrono' && etat && etat.actif && etat.type === 'montage') montrer('montage', false);
+      rendreMontage();
+    } else rendreListe();
+  }
 
   var SVG = function (d, plein) {
     return '<svg viewBox="0 0 24 24" aria-hidden="true">' + d.replace(/__/g, plein ? 'fill="#fff"' : 'fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"') + '</svg>';
@@ -554,6 +589,18 @@ h1:focus { outline: none; }
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
   function statutM(t) { $('m-statut').textContent = t; }
+
+  // donne le focus à un bouton sans que le lecteur d'écran le nomme (le nom revient dès que le focus part)
+  function focusSilencieux(el) {
+    if (!el) return;
+    var nom = el.getAttribute('aria-label');
+    el.removeAttribute('aria-label');
+    el.addEventListener('blur', function rendre() {
+      el.setAttribute('aria-label', nom);
+      el.removeEventListener('blur', rendre);
+    });
+    el.focus();
+  }
 
   function gererSondeMontage(actif) {
     if (actif && !minuteurM) minuteurM = setInterval(sonderLecture, 300);
@@ -606,10 +653,11 @@ h1:focus { outline: none; }
         nom.textContent = f.nom;
         var t = document.createElement('div');
         t.className = 'temps';
+        t.setAttribute('aria-hidden', 'true');
         var ic = document.createElement('div');
         ic.className = 'icones';
         ic.appendChild(btn('debut', 'Revenir au début de ' + f.nom, IC.debut));
-        ic.appendChild(btn('play', 'Lecture de ' + f.nom, IC.play));
+        ic.appendChild(btn('play', 'Lecture ou arrêt de ' + f.nom, IC.play));
         ic.appendChild(btn('ciseaux', 'Couper ' + f.nom + ' à la position de lecture', IC.ciseaux));
         ic.appendChild(btn('croix', 'Retirer ' + f.nom + ' de la liste', IC.croix));
         ic.appendChild(btn('coche', 'Ajouter ' + f.nom + ' à la chronologie', IC.coche));
@@ -659,7 +707,6 @@ h1:focus { outline: none; }
       if (b.getAttribute('data-etat') !== cle) {
         b.setAttribute('data-etat', cle);
         b.innerHTML = joue ? IC.stop : IC.play;
-        b.setAttribute('aria-label', (joue ? 'Arrêter la lecture de ' : 'Lecture de ') + f.nom);
         b.classList.toggle('actif', joue);
       }
       var t = li.querySelector('.temps');
@@ -672,7 +719,6 @@ h1:focus { outline: none; }
     if (bl.getAttribute('data-etat') !== cl) {
       bl.setAttribute('data-etat', cl);
       bl.innerHTML = jl ? IC.stop : IC.play;
-      bl.setAttribute('aria-label', jl ? 'Arrêter la lecture de la chronologie' : 'Lire la chronologie');
       bl.classList.toggle('actif', jl);
     }
     var tc = jl ? 'Fichier ' + (lecture.idx + 1) + ' sur ' + lecture.n + ' · ' + fmt(lecture.pos) + ' / ' + fmt(lecture.duree) : '';
@@ -689,7 +735,14 @@ h1:focus { outline: none; }
     var act = b.getAttribute('data-act');
     if (act === 'play') {
       if (lecture.chemin === f.chemin && !lecture.liste) AND.arreterLecture();
-      else { var r = AND.lire(f.chemin); if (r !== 'ok') statutM(r); else statutM(''); }
+      else {
+        var r = AND.lire(f.chemin);
+        if (r !== 'ok') statutM(r);
+        else {
+          statutM('');
+          focusSilencieux(li.querySelector('[data-act=ciseaux]'));
+        }
+      }
       sonderLecture();
     } else if (act === 'debut') {
       if (lecture.chemin === f.chemin && !lecture.liste) AND.debut();
@@ -702,13 +755,14 @@ h1:focus { outline: none; }
       listes.montage.splice(i, 1);
       statutM('');
       rendreMontage();
-      $('b-parcourir-m').focus();
+      focusLigne(i, 'croix');
     } else if (act === 'coche') {
       if (lecture.chemin === f.chemin && !lecture.liste) AND.arreterLecture();
       listes.montage.splice(i, 1);
       chrono.push({ chemin: f.chemin, nom: f.nom });
       statutM('');
       rendreMontage();
+      focusLigne(i, 'coche');
     }
   });
 
@@ -728,6 +782,12 @@ h1:focus { outline: none; }
     statutM('');
     rendreMontage();
   });
+
+  function focusLigne(i, act) {
+    var b = $('m-liste').querySelector('li[data-i="' + i + '"] [data-act=' + act + ']');
+    if (!b) b = $('m-liste').querySelector('li[data-i="' + (i - 1) + '"] [data-act=' + act + ']');
+    (b || $('b-parcourir-m')).focus();
+  }
 
   function demanderCoupe(chemin, pos) {
     if (!AND) return;
@@ -780,10 +840,14 @@ h1:focus { outline: none; }
     statutM('');
     var r = AND.lancer('montage', JSON.stringify(chrono.map(function (f) { return f.chemin; })));
     if (r !== 'ok') { statutM(r); return; }
+    nouveauTravail();
+    montrer('montage', false);
     sonder();
     demarrerSonde();
   });
 
+  $('b-chrono-page').addEventListener('click', function () { montrer('chrono'); rendreMontage(); });
+  $('b-retour-c').addEventListener('click', function () { montrer('montage'); rendreMontage(); });
   $('b-retour-m').addEventListener('click', function () { courant = null; majPermAccueil(); montrer('accueil'); });
 
   // ---------- démarrage
