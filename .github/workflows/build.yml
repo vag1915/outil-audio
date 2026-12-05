@@ -468,88 +468,104 @@ jobs:
           public class Lecteur {
               private static MediaPlayer mp;
               private static String chemin = "";
-              private static boolean fini = false;
 
               // ---- lecture
 
+              private static String[] liste = null;   // lecture de la chronologie : pistes à enchaîner
+              private static int idx = 0;
+              private static Context appCtx;
+
+              /** Lecture d'un seul fichier. */
               public static synchronized String lire(Context c, String ch, int debutMs) {
+                  if (mp != null && ch.equals(chemin) && liste == null && mp.isPlaying()) return "ok";
+                  liberer();
+                  appCtx = c.getApplicationContext();
+                  return demarrer(ch, debutMs);
+              }
+
+              /** Lecture de plusieurs fichiers l'un après l'autre. */
+              public static synchronized String lireListe(Context c, String[] chemins) {
+                  liberer();
+                  if (chemins.length == 0) return "Chronologie vide";
+                  appCtx = c.getApplicationContext();
+                  liste = chemins;
+                  idx = 0;
+                  String r = demarrer(liste[0], 0);
+                  if (!"ok".equals(r)) liberer();
+                  return r;
+              }
+
+              private static String demarrer(String ch, int debutMs) {
+                  MediaPlayer m = new MediaPlayer();
                   try {
-                      if (mp != null && ch.equals(chemin)) {
-                          if (fini) {
-                              mp.seekTo(0);
-                              fini = false;
+                      m.setWakeMode(appCtx, PowerManager.PARTIAL_WAKE_LOCK);
+                      m.setDataSource(ch);
+                      m.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                          @Override
+                          public void onCompletion(MediaPlayer p) {
+                              synchronized (Lecteur.class) {
+                                  if (p != mp) return;
+                                  if (liste != null && idx + 1 < liste.length) {
+                                      String suivant = liste[idx + 1];
+                                      String[] garde = liste;
+                                      int i = idx + 1;
+                                      try { mp.release(); } catch (Exception e) { /* rien */ }
+                                      mp = null;
+                                      liste = garde;
+                                      idx = i;
+                                      if (!"ok".equals(demarrer(suivant, 0))) liberer();
+                                  } else {
+                                      liberer();
+                                  }
+                              }
                           }
-                          mp.start();
-                          return "ok";
-                      }
-                      liberer();
-                      MediaPlayer m = new MediaPlayer();
-                      try {
-                          m.setWakeMode(c, PowerManager.PARTIAL_WAKE_LOCK);
-                          m.setDataSource(ch);
-                          m.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                              @Override
-                              public void onCompletion(MediaPlayer p) {
-                                  synchronized (Lecteur.class) {
-                                      if (p == mp) fini = true;
-                                  }
+                      });
+                      m.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                          @Override
+                          public boolean onError(MediaPlayer p, int what, int extra) {
+                              synchronized (Lecteur.class) {
+                                  if (p == mp) liberer();
                               }
-                          });
-                          m.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                              @Override
-                              public boolean onError(MediaPlayer p, int what, int extra) {
-                                  synchronized (Lecteur.class) {
-                                      if (p == mp) liberer();
-                                  }
-                                  return true;
-                              }
-                          });
-                          m.prepare();
-                          if (debutMs > 0) m.seekTo(debutMs);
-                          mp = m;
-                          chemin = ch;
-                          fini = false;
-                          m.start();
-                      } catch (Exception e) {
-                          try { m.release(); } catch (Exception e2) { /* rien */ }
-                          mp = null;
-                          chemin = "";
-                          throw e;
-                      }
+                              return true;
+                          }
+                      });
+                      m.prepare();
+                      if (debutMs > 0) m.seekTo(debutMs);
+                      mp = m;
+                      chemin = ch;
+                      m.start();
                       return "ok";
                   } catch (Exception e) {
+                      try { m.release(); } catch (Exception e2) { /* rien */ }
+                      mp = null;
+                      chemin = "";
                       return "Lecture impossible : " + e.getMessage();
                   }
               }
 
-              public static synchronized void pause() {
-                  try {
-                      if (mp != null && mp.isPlaying()) mp.pause();
-                  } catch (Exception e) { /* rien */ }
-              }
-
               public static synchronized void debut() {
                   try {
-                      if (mp != null) {
-                          mp.seekTo(0);
-                          fini = false;
-                      }
+                      if (mp != null) mp.seekTo(0);
                   } catch (Exception e) { /* rien */ }
               }
 
+              /** Arrête la lecture (et la remet au début). */
               public static synchronized void liberer() {
                   try {
-                      if (mp != null) {
-                          mp.release();
-                      }
+                      if (mp != null) mp.release();
                   } catch (Exception e) { /* rien */ }
                   mp = null;
                   chemin = "";
-                  fini = false;
+                  liste = null;
+                  idx = 0;
               }
 
               public static synchronized boolean charge() {
                   return mp != null;
+              }
+
+              public static synchronized boolean modeListe() {
+                  return mp != null && liste != null;
               }
 
               public static synchronized String cheminCourant() {
@@ -558,8 +574,7 @@ jobs:
 
               public static synchronized int position() {
                   try {
-                      if (mp == null) return 0;
-                      return fini ? mp.getDuration() : mp.getCurrentPosition();
+                      return mp == null ? 0 : mp.getCurrentPosition();
                   } catch (Exception e) {
                       return 0;
                   }
@@ -567,12 +582,12 @@ jobs:
 
               public static synchronized String etat() {
                   try {
-                      if (mp == null) return "{\"chemin\":\"\",\"joue\":false,\"pos\":0,\"duree\":0}";
-                      boolean joue = !fini && mp.isPlaying();
-                      return "{\"chemin\":" + org.json.JSONObject.quote(chemin) + ",\"joue\":" + joue
+                      if (mp == null) return "{\"chemin\":\"\",\"joue\":false,\"liste\":false,\"idx\":0,\"n\":0,\"pos\":0,\"duree\":0}";
+                      return "{\"chemin\":" + org.json.JSONObject.quote(chemin) + ",\"joue\":" + mp.isPlaying()
+                          + ",\"liste\":" + (liste != null) + ",\"idx\":" + idx + ",\"n\":" + (liste == null ? 1 : liste.length)
                           + ",\"pos\":" + position() + ",\"duree\":" + mp.getDuration() + "}";
                   } catch (Exception e) {
-                      return "{\"chemin\":\"\",\"joue\":false,\"pos\":0,\"duree\":0}";
+                      return "{\"chemin\":\"\",\"joue\":false,\"liste\":false,\"idx\":0,\"n\":0,\"pos\":0,\"duree\":0}";
                   }
               }
 
@@ -601,6 +616,7 @@ jobs:
                   synchronized (Lecteur.class) {
                       if (coupeEnCours()) return "Une découpe est déjà en cours";
                       coupe = "{\"etat\":\"encours\"}";
+                      liberer();
                   }
                   new Thread(new Runnable() {
                       @Override
@@ -625,7 +641,8 @@ jobs:
                                   throw new Exception("Impossible d'écrire le fichier");
                               }
                               pb = null;
-                              suiteLecture(c, ch, b.getAbsolutePath(), reel);
+                              noter(c, a.getAbsolutePath());
+                              noter(c, b.getAbsolutePath());
                               definirCoupe("{\"etat\":\"fini\",\"source\":" + org.json.JSONObject.quote(ch)
                                   + ",\"a\":" + org.json.JSONObject.quote(a.getAbsolutePath())
                                   + ",\"nomA\":" + org.json.JSONObject.quote(a.getName())
@@ -641,17 +658,48 @@ jobs:
                   return "ok";
               }
 
-              /** Si le fichier coupé est en cours de lecture, la lecture continue sur la seconde partie. */
-              private static synchronized void suiteLecture(Context c, String source, String b, long coupeMs) {
-                  if (mp == null || !source.equals(chemin)) return;
-                  boolean joue = false;
-                  int pos = 0;
+              // ---- fichiers créés par les découpes (effacés une fois le montage terminé)
+
+              private static File fichierDecoupes(Context c) {
+                  return new File(c.getFilesDir(), "decoupes.txt");
+              }
+
+              private static synchronized void noter(Context c, String chemin) {
                   try {
-                      joue = !fini && mp.isPlaying();
-                      pos = mp.getCurrentPosition();
+                      java.io.FileWriter w = new java.io.FileWriter(fichierDecoupes(c), true);
+                      w.write(chemin + "\n");
+                      w.close();
                   } catch (Exception e) { /* rien */ }
-                  liberer();
-                  if (joue) lire(c, b, (int) Math.max(0, pos - coupeMs));
+              }
+
+              /** Efface tous les fichiers créés par des découpes. Retourne la liste JSON des chemins effacés. */
+              public static synchronized String purger(Context c) {
+                  StringBuilder sb = new StringBuilder("[");
+                  StringBuilder reste = new StringBuilder();
+                  boolean premier = true;
+                  try {
+                      File f = fichierDecoupes(c);
+                      if (f.isFile()) {
+                          java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"));
+                          String l;
+                          while ((l = r.readLine()) != null) {
+                              if (l.length() == 0) continue;
+                              File x = new File(l);
+                              if (!x.exists() || x.delete()) {
+                                  if (!premier) sb.append(',');
+                                  premier = false;
+                                  sb.append(org.json.JSONObject.quote(l));
+                              } else {
+                                  reste.append(l).append('\n');
+                              }
+                          }
+                          r.close();
+                          java.io.FileWriter w = new java.io.FileWriter(f, false);
+                          w.write(reste.toString());
+                          w.close();
+                      }
+                  } catch (Exception e) { /* rien */ }
+                  return sb.append(']').toString();
               }
           }
           EOF
@@ -736,7 +784,7 @@ jobs:
               /** Montage : la touche volume bas coupe le fichier en lecture, au moment où on la relâche. */
               @Override
               public boolean onKeyDown(int code, KeyEvent ev) {
-                  if (code == KeyEvent.KEYCODE_VOLUME_DOWN && modeMontage && Lecteur.charge()) {
+                  if (code == KeyEvent.KEYCODE_VOLUME_DOWN && modeMontage && Lecteur.charge() && !Lecteur.modeListe()) {
                       toucheCoupe = true;
                       return true;
                   }
@@ -747,7 +795,7 @@ jobs:
               public boolean onKeyUp(int code, KeyEvent ev) {
                   if (code == KeyEvent.KEYCODE_VOLUME_DOWN && modeMontage && toucheCoupe) {
                       toucheCoupe = false;
-                      if (Lecteur.charge() && !Lecteur.coupeEnCours()) {
+                      if (Lecteur.charge() && !Lecteur.modeListe() && !Lecteur.coupeEnCours()) {
                           final String ch = Lecteur.cheminCourant();
                           final int pos = Lecteur.position();
                           web.evaluateJavascript("window.__coupeTouche&&window.__coupeTouche(" + JSONObject.quote(ch) + "," + pos + ")", null);
@@ -930,8 +978,20 @@ jobs:
                   }
 
                   @JavascriptInterface
-                  public void pause() {
-                      Lecteur.pause();
+                  public String lireListe(String cheminsJson) {
+                      try {
+                          JSONArray a = new JSONArray(cheminsJson);
+                          String[] l = new String[a.length()];
+                          for (int i = 0; i < l.length; i++) l[i] = a.getString(i);
+                          return Lecteur.lireListe(MainActivity.this, l);
+                      } catch (Exception e) {
+                          return "Erreur : " + e.getMessage();
+                      }
+                  }
+
+                  @JavascriptInterface
+                  public String purgerDecoupes() {
+                      return Lecteur.purger(MainActivity.this);
                   }
 
                   @JavascriptInterface
@@ -2024,35 +2084,4 @@ jobs:
               return r;
           }
 
-          JNIEXPORT void JNICALL Java_fr_vanessa_outilaudio_LameJni_fermer(JNIEnv *env, jclass c, jlong h) {
-              if (h) lame_close((lame_global_flags *)(intptr_t)h);
-          }
-          EOF
-
-          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | tail -1)}}"
-          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          echo "NDK = $NDK"
-          test -x "$BIN/aarch64-linux-android30-clang" || { echo "::error::ECHEC : compilateur Android introuvable dans $NDK"; exit 1; }
-          SRC=$(ls lame-src/libmp3lame/*.c | grep -v mpglib_interface.c)
-          for cible in aarch64-linux-android30:arm64-v8a armv7a-linux-androideabi30:armeabi-v7a; do
-            triple="${cible%%:*}"
-            abi="${cible##*:}"
-            "$BIN/${triple}-clang" -shared -fPIC -O2 -w -DHAVE_CONFIG_H -Dieee754_float32_t=float \
-              -I jnicfg -I lame-src/include -I lame-src/libmp3lame -I lame-src \
-              $SRC lamejni.c -o "app/src/main/jniLibs/$abi/libaudiolame.so" \
-              -lm -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s > "lame-$abi.log" 2>&1 \
-              || { echo "::error::ECHEC COMPILATION LAME ($abi) : $(grep -m3 -E 'error|undefined' "lame-$abi.log" | tr '\n' ' ')"; cat "lame-$abi.log"; exit 1; }
-            ls -la "app/src/main/jniLibs/$abi/"
-          done
-
-      - name: Compiler l'application
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Publier OutilAudio.apk
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk OutilAudio.apk
-          gh release create "v${{ github.run_number }}" OutilAudio.apk \
-            --title "Outil audio (version ${{ github.run_number }})" \
-            --notes "Fichier à installer : OutilAudio.apk"
+          JNIEXPORT void JNICALL Java_fr_vanessa_outilaudio_LameJni_fe
