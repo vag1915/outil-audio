@@ -1672,7 +1672,7 @@ jobs:
           for cible in aarch64-linux-android30:arm64-v8a armv7a-linux-androideabi30:armeabi-v7a; do
             triple="${cible%%:*}"
             abi="${cible##*:}"
-            "$BIN/${triple}-clang" -shared -fPIC -O2 -w -DHAVE_CONFIG_H \
+            "$BIN/${triple}-clang" -shared -fPIC -O2 -w -DHAVE_CONFIG_H -Dieee754_float32_t=float \
               -I jnicfg -I lame-src/include -I lame-src/libmp3lame -I lame-src \
               $SRC lamejni.c -o "app/src/main/jniLibs/$abi/libaudiolame.so" \
               -lm -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s > "lame-$abi.log" 2>&1 \
