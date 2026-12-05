@@ -49,6 +49,22 @@ h1:focus { outline: none; }
 .bas button { flex: 1; }
 .perm { border: 3px solid var(--focus); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .perm p { margin: 0; font-weight: 400; }
+.m-liste li { display: flex; flex-direction: column; gap: 8px; }
+.m-liste .nom { overflow-wrap: anywhere; }
+.m-liste .temps { font-weight: 400; font-size: 18px; color: var(--gris); }
+.icones { display: flex; gap: 8px; }
+.icones button { flex: 1; min-width: 0; padding: 8px 4px; min-height: 64px; display: flex; align-items: center; justify-content: center; }
+.icones button.actif { background: var(--blanc); }
+.icones button.actif svg * { fill: #000; stroke: #000; }
+.icones svg { width: 30px; height: 30px; }
+.chrono { border-top: 3px solid var(--ligne); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; flex: none; max-height: 40%; min-height: 0; }
+.chrono h2 { font-size: 22px; margin: 0; }
+.chrono ol { margin: 0; padding: 0; list-style: none; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 40px; }
+.chrono li { display: flex; align-items: center; gap: 8px; border: 2px solid var(--ligne); border-radius: 12px; padding: 4px 8px; }
+.chrono li .nom { flex: 1; overflow-wrap: anywhere; font-size: 18px; }
+.chrono li button { min-height: 52px; min-width: 52px; padding: 4px; display: flex; align-items: center; justify-content: center; }
+.chrono li svg { width: 26px; height: 26px; }
+.chrono > button { min-height: 72px; }
 #termine { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; z-index: 10; padding: 24px; text-align: center; }
 #termine h2 { font-size: clamp(52px, 15vw, 120px); margin: 0; }
 #termine p { margin: 0; font-weight: 400; font-size: 24px; max-width: 30em; overflow-wrap: anywhere; }
@@ -65,9 +81,9 @@ h1:focus { outline: none; }
     <button type="button" id="b-perm-accueil">Autoriser l'accès aux fichiers</button>
   </div>
   <nav class="menu" aria-label="Fonctions">
+    <button type="button" data-ouvrir="conversion">Conversion</button>
     <button type="button" data-ouvrir="montage">Montage</button>
     <button type="button" data-ouvrir="fusion">Fusion</button>
-    <button type="button" data-ouvrir="conversion">Conversion</button>
     <button type="button" data-ouvrir="normalisation">Normalisation</button>
   </nav>
 </main>
@@ -90,6 +106,28 @@ h1:focus { outline: none; }
       <div class="etiquette">Progression globale</div>
       <div class="barre" role="progressbar" aria-label="Progression globale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="g-barre"></div><span id="g-pct">0 %</span></div>
     </div>
+  </div>
+</main>
+
+<!-- PAGE MONTAGE -->
+<main class="page" id="p-montage" hidden>
+  <div class="entete">
+    <button type="button" class="retour" id="b-retour-m">Retour</button>
+    <h1 id="t-montage" tabindex="-1">Montage</h1>
+  </div>
+  <div id="m-zone" style="display:contents">
+    <button type="button" id="b-parcourir-m">Parcourir</button>
+    <p class="info" id="m-statut" role="status"></p>
+    <ul class="liste m-liste" id="m-liste" aria-label="Fichiers à monter"></ul>
+    <section class="chrono" aria-label="Chronologie">
+      <h2>Chronologie</h2>
+      <ol id="m-chrono" aria-label="Fichiers de la chronologie"></ol>
+      <button type="button" id="b-valider-m">Valider</button>
+    </section>
+  </div>
+  <div class="global" id="m-progres" hidden>
+    <div class="etiquette">Montage en cours</div>
+    <div class="barre" role="progressbar" aria-label="Progression du montage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="m-barre"></div><span id="m-pct">0 %</span></div>
   </div>
 </main>
 
@@ -127,12 +165,13 @@ h1:focus { outline: none; }
   var $ = function (id) { return document.getElementById(id); };
 
   var OUTILS = {
-    montage: { titre: 'Montage', dispo: false },
+    montage: { titre: 'Montage', type: 'montage', filtre: 'mp3', montage: true },
     fusion: { titre: 'Fusion', action: 'Fusionner', type: 'fusion', filtre: 'mp3', min: 2 },
     conversion: { titre: 'Conversion', action: 'Convertir', type: 'conversion', filtre: 'mp3,m4a', min: 1 },
     normalisation: { titre: 'Normalisation', action: 'Normaliser', type: 'normalisation', filtre: 'mp3', min: 1 }
   };
-  var listes = { fusion: [], normalisation: [], conversion: [] };
+  var listes = { fusion: [], normalisation: [], conversion: [], montage: [] };
+  var chrono = [];          // chronologie du montage
   var courant = null;       // outil affiché
   var vue = 'accueil';      // accueil | outil | nav
   var nav = null;           // dernier résultat de lister()
@@ -154,7 +193,10 @@ h1:focus { outline: none; }
     $('p-accueil').hidden = v !== 'accueil';
     $('p-outil').hidden = v !== 'outil';
     $('p-nav').hidden = v !== 'nav';
-    var t = v === 'accueil' ? $('t-accueil') : v === 'outil' ? $('t-outil') : $('t-nav');
+    $('p-montage').hidden = v !== 'montage';
+    if (AND && AND.modeMontage) { try { AND.modeMontage(v === 'montage'); } catch (x) { /* rien */ } }
+    gererSondeMontage(v === 'montage');
+    var t = v === 'accueil' ? $('t-accueil') : v === 'outil' ? $('t-outil') : v === 'montage' ? $('t-montage') : $('t-nav');
     if (focus !== false) t.focus();
     window.scrollTo(0, 0);
   }
@@ -171,6 +213,7 @@ h1:focus { outline: none; }
   function ouvrirOutil(nom) {
     courant = nom;
     var o = OUTILS[nom];
+    if (o.montage) { montrer('montage'); rendreMontage(); return; }
     $('t-outil').textContent = o.titre;
     var dispo = o.dispo !== false;
     $('bientot').hidden = dispo;
@@ -187,7 +230,7 @@ h1:focus { outline: none; }
 
   function rendreListe() {
     var o = OUTILS[courant];
-    if (!o || o.dispo === false) return;
+    if (!o || o.dispo === false || o.montage) return;
     var ul = $('liste');
     var occupe = enTraitement();
     var fich = occupe ? etat.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom, etat: f.etat, pct: f.pct, msg: f.msg }; })
@@ -277,13 +320,15 @@ h1:focus { outline: none; }
     if (!courant && (e.actif || e.termine)) {
       // retour dans l'application pendant ou après un traitement
       if (OUTILS[e.type]) {
-        if (!listes[e.type].length) {
+        if (e.type === 'montage') {
+          if (!chrono.length) chrono = e.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom }; });
+        } else if (!listes[e.type].length) {
           listes[e.type] = e.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom }; });
         }
         ouvrirOutil(e.type);
       }
     }
-    if (courant) rendreListe();
+    if (courant) rendre();
     if (e.termine && !e.actif) {
       arreterSonde();
       afficherTermine(e);
@@ -311,7 +356,11 @@ h1:focus { outline: none; }
     var e = AND ? JSON.parse(AND.acquitter()) : { fichiers: [] };
     etat = null;
     var reste = e.fichiers.map(function (f) { return { chemin: f.chemin, nom: f.nom, etat: 'erreur', msg: f.msg }; });
-    if (courant) {
+    if (courant === 'montage') {
+      chrono = reste.length ? reste : [];
+      rendreMontage();
+      $('b-parcourir-m').focus();
+    } else if (courant) {
       listes[courant] = reste;
       lignesRendues = '';
       rendreListe();
@@ -323,13 +372,15 @@ h1:focus { outline: none; }
   var ICONE_DOSSIER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h7l2 2h11v12H2z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
   var ICONE_HAUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 12l7-7 7 7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  $('b-parcourir').addEventListener('click', function () {
+  $('b-parcourir').addEventListener('click', ouvrirParcourir);
+  $('b-parcourir-m').addEventListener('click', ouvrirParcourir);
+  function ouvrirParcourir() {
     var o = OUTILS[courant];
     selection = {};
     listes[courant].forEach(function (f) { selection[f.chemin] = { chemin: f.chemin, nom: f.nom }; });
     montrer('nav');
     ouvrirNav(null);
-  });
+  }
 
   function majPermNav() {
     var ok = perm();
@@ -432,12 +483,14 @@ h1:focus { outline: none; }
     listes[courant] = l;
     $('statut').textContent = '';
     lignesRendues = '';
-    montrer('outil', false);
-    rendreListe();
-    $('b-parcourir').focus();
+    retourOutil();
   });
 
-  $('b-retour-nav').addEventListener('click', function () { montrer('outil', false); rendreListe(); $('b-parcourir').focus(); });
+  function retourOutil() {
+    if (courant === 'montage') { montrer('montage', false); rendreMontage(); $('b-parcourir-m').focus(); }
+    else { montrer('outil', false); rendreListe(); $('b-parcourir').focus(); }
+  }
+  $('b-retour-nav').addEventListener('click', retourOutil);
 
   // ---------- retour à l'application (autorisation accordée) et bouton Retour d'Android
   function auRetour() {
@@ -452,9 +505,241 @@ h1:focus { outline: none; }
   window.__retour = function () {
     if ($('termine').hidden === false) return true;
     if (vue === 'nav') { $('b-retour-nav').click(); return true; }
+    if (vue === 'montage') { $('b-retour-m').click(); return true; }
     if (vue === 'outil') { $('b-retour-outil').click(); return true; }
     return false;
   };
+
+
+  // ---------- montage
+  function rendre() { if (courant === 'montage') rendreMontage(); else rendreListe(); }
+
+  var SVG = function (d, plein) {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true">' + d.replace(/__/g, plein ? 'fill="#fff"' : 'fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"') + '</svg>';
+  };
+  var IC = {
+    debut: SVG('<path d="M6 5v14M19 5L9 12l10 7z" __/>'),
+    play: SVG('<path d="M7 4l13 8-13 8z" __/>', true),
+    pause: SVG('<path d="M7 4h4v16H7zM13 4h4v16h-4z" __/>', true),
+    ciseaux: SVG('<circle cx="6" cy="6" r="3" __/><circle cx="6" cy="18" r="3" __/><path d="M8.5 8l11.5 10M8.5 16L20 6" __/>'),
+    croix: SVG('<path d="M5 5l14 14M19 5L5 19" __/>'),
+    coche: SVG('<path d="M4 12l5 5L20 6" __/>'),
+    haut: SVG('<path d="M12 20V5M5 12l7-7 7 7" __/>'),
+    bas: SVG('<path d="M12 4v15M5 12l7 7 7-7" __/>')
+  };
+  var lecture = { chemin: '', joue: false, pos: 0, duree: 0 };
+  var minuteurM = null, minuteurC = null;
+  var cleSources = '', cleChrono = '';
+
+  function fmt(ms) {
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    s = s % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function statutM(t) { $('m-statut').textContent = t; }
+
+  function gererSondeMontage(actif) {
+    if (actif && !minuteurM) minuteurM = setInterval(sonderLecture, 300);
+    if (!actif && minuteurM) { clearInterval(minuteurM); minuteurM = null; lecture = { chemin: '', joue: false, pos: 0, duree: 0 }; }
+  }
+
+  function sonderLecture() {
+    if (!AND || !AND.lectureEtat) return;
+    try { lecture = JSON.parse(AND.lectureEtat()); } catch (x) { return; }
+    majLignesMontage();
+  }
+
+  function btn(act, etiquette, html) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('data-act', act);
+    b.setAttribute('aria-label', etiquette);
+    b.innerHTML = html;
+    return b;
+  }
+
+  function rendreMontage() {
+    var occupe = !!(etat && etat.type === 'montage' && (etat.actif || etat.termine));
+    $('m-zone').style.display = occupe ? 'none' : 'contents';
+    $('m-progres').hidden = !occupe;
+    if (occupe) {
+      $('m-barre').style.width = etat.global + '%';
+      $('m-pct').textContent = etat.global + ' %';
+      $('m-progres').querySelector('.barre').setAttribute('aria-valuenow', etat.global);
+      return;
+    }
+    var src = listes.montage;
+    var cle = src.map(function (f) { return f.chemin; }).join('|');
+    if (cle !== cleSources) {
+      cleSources = cle;
+      var ul = $('m-liste');
+      ul.innerHTML = '';
+      if (!src.length) {
+        var v = document.createElement('li');
+        v.className = 'vide';
+        v.style.border = '0';
+        v.textContent = 'Aucun fichier. Appuie sur Parcourir pour en choisir.';
+        ul.appendChild(v);
+      }
+      src.forEach(function (f, i) {
+        var li = document.createElement('li');
+        li.setAttribute('data-i', i);
+        var nom = document.createElement('div');
+        nom.className = 'nom';
+        nom.textContent = f.nom;
+        var t = document.createElement('div');
+        t.className = 'temps';
+        var ic = document.createElement('div');
+        ic.className = 'icones';
+        ic.appendChild(btn('debut', 'Revenir au début de ' + f.nom, IC.debut));
+        ic.appendChild(btn('play', 'Lecture de ' + f.nom, IC.play));
+        ic.appendChild(btn('ciseaux', 'Couper ' + f.nom + ' à la position de lecture', IC.ciseaux));
+        ic.appendChild(btn('croix', 'Retirer ' + f.nom + ' de la liste', IC.croix));
+        ic.appendChild(btn('coche', 'Ajouter ' + f.nom + ' à la chronologie', IC.coche));
+        li.appendChild(nom);
+        li.appendChild(t);
+        li.appendChild(ic);
+        ul.appendChild(li);
+      });
+    }
+    var cc = chrono.map(function (f) { return f.chemin; }).join('|');
+    if (cc !== cleChrono) {
+      cleChrono = cc;
+      var ol = $('m-chrono');
+      ol.innerHTML = '';
+      if (!chrono.length) {
+        var e = document.createElement('li');
+        e.className = 'vide';
+        e.style.border = '0';
+        e.textContent = 'Vide. Utilise la coche d\'un fichier pour l\'ajouter.';
+        ol.appendChild(e);
+      }
+      chrono.forEach(function (f, i) {
+        var li = document.createElement('li');
+        li.setAttribute('data-k', i);
+        var n = document.createElement('span');
+        n.className = 'nom';
+        n.textContent = (i + 1) + '. ' + f.nom;
+        li.appendChild(n);
+        li.appendChild(btn('monter', 'Monter ' + f.nom, IC.haut));
+        li.appendChild(btn('descendre', 'Descendre ' + f.nom, IC.bas));
+        li.appendChild(btn('retirer', 'Retirer ' + f.nom + ' de la chronologie', IC.croix));
+        ol.appendChild(li);
+      });
+    }
+    $('b-valider-m').disabled = !chrono.length;
+    majLignesMontage();
+  }
+
+  function majLignesMontage() {
+    Array.prototype.forEach.call($('m-liste').querySelectorAll('li[data-i]'), function (li) {
+      var f = listes.montage[+li.getAttribute('data-i')];
+      if (!f) return;
+      var mien = lecture.chemin === f.chemin;
+      var joue = mien && lecture.joue;
+      var b = li.querySelector('[data-act=play]');
+      var cle = joue ? 'p' : 'l';
+      if (b.getAttribute('data-etat') !== cle) {
+        b.setAttribute('data-etat', cle);
+        b.innerHTML = joue ? IC.pause : IC.play;
+        b.setAttribute('aria-label', (joue ? 'Pause de ' : 'Lecture de ') + f.nom);
+        b.classList.toggle('actif', joue);
+      }
+      var t = li.querySelector('.temps');
+      var txt = mien ? fmt(lecture.pos) + ' / ' + fmt(lecture.duree) : '';
+      if (t.textContent !== txt) t.textContent = txt;
+    });
+  }
+
+  $('m-liste').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-act]');
+    if (!b || !AND) return;
+    var li = b.closest('li');
+    var i = +li.getAttribute('data-i');
+    var f = listes.montage[i];
+    var act = b.getAttribute('data-act');
+    if (act === 'play') {
+      if (lecture.chemin === f.chemin && lecture.joue) AND.pause();
+      else { var r = AND.lire(f.chemin); if (r !== 'ok') statutM(r); else statutM(''); }
+      sonderLecture();
+    } else if (act === 'debut') {
+      if (lecture.chemin === f.chemin) AND.debut();
+      sonderLecture();
+      statutM('Retour au début de ' + f.nom + '.');
+    } else if (act === 'ciseaux') {
+      sonderLecture();
+      demanderCoupe(f.chemin, lecture.chemin === f.chemin ? lecture.pos : -1);
+    } else if (act === 'croix') {
+      if (lecture.chemin === f.chemin) AND.arreterLecture();
+      listes.montage.splice(i, 1);
+      statutM(f.nom + ' retiré de la liste. Le fichier reste sur la tablette.');
+      rendreMontage();
+      $('b-parcourir-m').focus();
+    } else if (act === 'coche') {
+      chrono.push({ chemin: f.chemin, nom: f.nom });
+      statutM(f.nom + ' ajouté à la chronologie, position ' + chrono.length + '.');
+      rendreMontage();
+    }
+  });
+
+  $('m-chrono').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-act]');
+    if (!b) return;
+    var k = +b.closest('li').getAttribute('data-k');
+    var act = b.getAttribute('data-act');
+    var f = chrono[k];
+    if (act === 'retirer') { chrono.splice(k, 1); statutM(f.nom + ' retiré de la chronologie.'); }
+    else if (act === 'monter' && k > 0) { chrono.splice(k, 1); chrono.splice(k - 1, 0, f); statutM(f.nom + ' est maintenant en position ' + k + '.'); }
+    else if (act === 'descendre' && k < chrono.length - 1) { chrono.splice(k, 1); chrono.splice(k + 1, 0, f); statutM(f.nom + ' est maintenant en position ' + (k + 2) + '.'); }
+    rendreMontage();
+  });
+
+  function demanderCoupe(chemin, pos) {
+    if (!AND) return;
+    if (pos < 0) { statutM('Lance d\'abord la lecture et coupe à l\'endroit voulu.'); return; }
+    if (minuteurC) return;
+    var r = AND.couper(chemin, Math.round(pos));
+    if (r !== 'ok') { statutM(r); return; }
+    statutM('Découpe en cours…');
+    minuteurC = setInterval(sonderCoupe, 250);
+  }
+
+  function sonderCoupe() {
+    var e;
+    try { e = JSON.parse(AND.coupeEtat()); } catch (x) { return; }
+    if (e.etat === 'encours') return;
+    clearInterval(minuteurC);
+    minuteurC = null;
+    AND.coupeAcquitter();
+    if (e.etat === 'fini') {
+      var i = -1;
+      listes.montage.forEach(function (f, k) { if (f.chemin === e.source) i = k; });
+      if (i >= 0) listes.montage.splice(i, 1, { chemin: e.a, nom: e.nomA }, { chemin: e.b, nom: e.nomB });
+      statutM('Découpé en deux fichiers : ' + e.nomA + ' et ' + e.nomB + '.');
+    } else if (e.etat === 'erreur') {
+      statutM('Erreur de découpe : ' + e.msg);
+    }
+    rendreMontage();
+  }
+
+  // touche physique (volume bas) : coupe au relâchement
+  window.__coupeTouche = function (chemin, pos) {
+    if (vue !== 'montage' || etat && etat.actif) return;
+    demanderCoupe(chemin, pos);
+  };
+
+  $('b-valider-m').addEventListener('click', function () {
+    if (!chrono.length) { statutM('La chronologie est vide. Utilise la coche d\'un fichier pour l\'ajouter.'); return; }
+    if (!AND) return;
+    AND.arreterLecture();
+    statutM('');
+    var r = AND.lancer('montage', JSON.stringify(chrono.map(function (f) { return f.chemin; })));
+    if (r !== 'ok') { statutM(r); return; }
+    sonder();
+    demarrerSonde();
+  });
+
+  $('b-retour-m').addEventListener('click', function () { courant = null; majPermAccueil(); montrer('accueil'); });
 
   // ---------- démarrage
   majPermAccueil();
