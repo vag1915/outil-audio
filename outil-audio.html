@@ -124,6 +124,7 @@ h1:focus { outline: none; }
   <div id="m-zone" style="display:contents">
     <button type="button" id="b-parcourir-m">Parcourir</button>
     <p class="info" id="m-statut" role="status"></p>
+    <button type="button" id="b-annuler-coupe" hidden>Annuler</button>
     <ul class="liste m-liste" id="m-liste" aria-label="Fichiers à monter"></ul>
     <button type="button" id="b-chrono-page">Chronologie</button>
   </div>
@@ -588,7 +589,12 @@ h1:focus { outline: none; }
     s = s % 60;
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
-  function statutM(t) { $('m-statut').textContent = t; }
+  var derniereCoupe = null;   // pour pouvoir annuler la dernière découpe
+  function statutM(t) {
+    $('m-statut').textContent = t;
+    derniereCoupe = null;
+    $('b-annuler-coupe').hidden = true;
+  }
 
   // donne le focus à un bouton sans que le lecteur d'écran le nomme (le nom revient dès que le focus part)
   function focusSilencieux(el) {
@@ -658,7 +664,7 @@ h1:focus { outline: none; }
         ic.className = 'icones';
         ic.appendChild(btn('debut', 'Revenir au début de ' + f.nom, IC.debut));
         ic.appendChild(btn('play', 'Lecture ou arrêt de ' + f.nom, IC.play));
-        ic.appendChild(btn('ciseaux', 'Couper ' + f.nom + ' à la position de lecture', IC.ciseaux));
+        ic.appendChild(btn('ciseaux', 'Couper', IC.ciseaux));
         ic.appendChild(btn('croix', 'Retirer ' + f.nom + ' de la liste', IC.croix));
         ic.appendChild(btn('coche', 'Ajouter ' + f.nom + ' à la chronologie', IC.coche));
         li.appendChild(nom);
@@ -811,6 +817,8 @@ h1:focus { outline: none; }
       listes.montage.forEach(function (f, k) { if (f.chemin === e.source) i = k; });
       if (i >= 0) listes.montage.splice(i, 1, { chemin: e.a, nom: e.nomA }, { chemin: e.b, nom: e.nomB });
       statutM('Découpé en deux fichiers : ' + e.nomA + ' et ' + e.nomB + '.');
+      derniereCoupe = { source: e.source, a: e.a, b: e.b };
+      $('b-annuler-coupe').hidden = false;
     } else if (e.etat === 'erreur') {
       statutM('Erreur de découpe : ' + e.msg);
     }
@@ -846,6 +854,20 @@ h1:focus { outline: none; }
     demarrerSonde();
   });
 
+  $('b-annuler-coupe').addEventListener('click', function () {
+    var c = derniereCoupe;
+    if (!c || !AND) return;
+    var ia = -1;
+    listes.montage.forEach(function (f, k) { if (f.chemin === c.a) ia = k; });
+    var ib = ia >= 0 && listes.montage[ia + 1] && listes.montage[ia + 1].chemin === c.b ? ia + 1 : -1;
+    if (ia < 0 || ib < 0) { statutM('Impossible d\'annuler : les deux parties ne sont plus côte à côte dans la liste.'); return; }
+    var r = AND.annulerCoupe(c.a, c.b);
+    if (r !== 'ok') { statutM(r); return; }
+    listes.montage.splice(ia, 2, { chemin: c.source, nom: c.source.split('/').pop() });
+    statutM('Découpe annulée.');
+    rendreMontage();
+    focusLigne(ia, 'ciseaux');
+  });
   $('b-chrono-page').addEventListener('click', function () { montrer('chrono'); rendreMontage(); });
   $('b-retour-c').addEventListener('click', function () { montrer('montage'); rendreMontage(); });
   $('b-retour-m').addEventListener('click', function () { courant = null; majPermAccueil(); montrer('accueil'); });
